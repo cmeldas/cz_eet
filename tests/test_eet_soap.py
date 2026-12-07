@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
+import ipaddress
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
@@ -14,6 +17,7 @@ from odoo.addons.cz_eet.models import eet_soap
 
 MODULE_DIR = Path(eet_soap.__file__).resolve().parents[1]
 SAMPLE_REQUEST = MODULE_DIR / "tests" / "files" / "CZ8551015704.eet.v4.req.xml"
+SIGNED_RESPONSE = MODULE_DIR / "tests" / "files" / "playground.odpoved.pok.xml"
 PLAYGROUND_P12 = MODULE_DIR / "static" / "playground" / "CA_EET-Playground-CZ8551015704.p12"
 PLAYGROUND_PASSWORD = b"aaaa1111"
 
@@ -244,3 +248,55 @@ class TestEetSoap(TransactionCase):
     def test_parse_response_without_odpoved(self):
         with self.assertRaises(ValueError):
             eet_soap.parse_response(b"<html><body>Bad gateway</body></html>")
+
+    def test_verify_response_playground(self):
+        """Skutečná potvrzovací zpráva z playgroundu FS (7. 12. 2026), podepsaná certifikátem GFŘ od I.CA."""
+        signed = SIGNED_RESPONSE.read_bytes()
+        received = datetime(2026, 12, 7, 12, 51, 13)
+        state, note = eet_soap.verify_response(signed, "playground", received)
+        self.assertEqual(state, "valid", note)
+        self.assertIn("NEOSTRE - playground prostredi EET", note)
+
+        # Jiné prostředí, změněné tělo, podstrčené tělo, chybějící podpis, neplatnost v čase.
+        self.assertEqual(eet_soap.verify_response(signed, "production", received)[0], "invalid")
+        tampered = signed.replace(b'pok="b5003c33', b'pok="c5003c33')
+        self.assertEqual(eet_soap.verify_response(tampered, "playground", received)[0], "invalid")
+        wrapped = signed.replace(b'<soapenv:Body wsu:Id="Body-', b'<soapenv:Body wsu:Id="Jine-')
+        state, note = eet_soap.verify_response(wrapped, "playground", received)
+        self.assertEqual(state, "invalid")
+        self.assertIn("nepokrývá", note)
+        self.assertEqual(eet_soap.verify_response(RESPONSE_POTVRZENI, "playground", received)[0], "missing")
+        self.assertEqual(eet_soap.verify_response(signed, "playground", datetime(2040, 1, 1))[0], "invalid")
+        self.assertEqual(eet_soap.verify_response(b"<x", "playground")[0], "invalid")
+
+    def test_parse_response_reads_body_only(self):
+        """Odpověď se čte jen z těla, které podpis pokrývá (ne z podstrčeného elementu v hlavičce)."""
+        content = (
+            b'<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:eet="http://fs.gov.cz/eet/schema/v4">'
+            b'<soapenv:Header><eet:Odpoved><eet:Potvrzeni pok="podvrh"/></eet:Odpoved></soapenv:Header>'
+            b'<soapenv:Body><eet:Odpoved><eet:Hlavicka dat_odmit="2027-03-04T18:25:21+01:00"/>'
+            b'<eet:Chyba kod="4">Neplatny podpis SOAP zpravy</eet:Chyba></eet:Odpoved></soapenv:Body></soapenv:Envelope>'
+        )
+        parsed = eet_soap.parse_response(content)
+        self.assertIsNone(parsed["pok"])
+        self.assertEqual(parsed["kod"], "4")
+
+    def test_post_envelope_follows_fs_connection_rules(self):
+        """DNS jméno, nové spojení pro každou zprávu, ověřený TLS bez pinování (FS 1.2)."""
+        for url in (eet_soap.URL_PRODUCTION, eet_soap.URL_PLAYGROUND):
+            host = urlsplit(url).hostname
+            with self.assertRaises(ValueError, msg=f"{host} musí být DNS jméno, ne IP"):
+                ipaddress.ip_address(host)
+            self.assertEqual(urlsplit(url).scheme, "https")
+
+        with patch.object(eet_soap.requests, "post") as post, \
+                patch.object(eet_soap.requests, "Session") as session:
+            eet_soap.post_envelope(eet_soap.URL_PRODUCTION, b"<x/>", 2.0)
+            eet_soap.post_envelope(eet_soap.URL_PRODUCTION, b"<x/>", 2.0)
+        self.assertEqual(post.call_count, 2)
+        session.assert_not_called()
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], eet_soap.URL_PRODUCTION)
+        self.assertIs(kwargs["verify"], True)
+        self.assertNotIn("cert", kwargs)
+        self.assertEqual(kwargs["timeout"], 2.0)

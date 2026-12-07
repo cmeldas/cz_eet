@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_account_payment_form_cz_eet" model="ir.ui.view">
+        <field name="name">account.payment.form.inherit.cz_eet</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <field name="eet_required" invisible="1"/>
+                <button name="action_eet_send" type="object" string="Odeslat EET" class="btn-secondary"
+                        invisible="not eet_required or state not in ('paid', 'reconciled') or eet_state not in (False, 'to_send', 'error')"/>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_eet_view_trzby" type="object" class="oe_stat_button" icon="account_balance"
+                        invisible="not eet_trzba_ids">
+                    <div class="o_stat_info">
+                        <span class="o_stat_text">Tržby EET</span>
+                        <field name="eet_state" class="o_stat_value"/>
+                    </div>
+                </button>
+            </xpath>
+            <xpath expr="//group[@name='group2']" position="inside">
+                <field name="eet_trzba_ids" invisible="1"/>
+                <field name="eet_state" widget="badge" invisible="not eet_state"
+                       decoration-danger="eet_state == 'error'"
+                       decoration-info="eet_state == 'to_send'"
+                       decoration-success="eet_state == 'sent'"
+                       decoration-muted="eet_state == 'verified'"/>
+                <field name="eet_pok" invisible="not eet_pok"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_account_payment_list_cz_eet" model="ir.ui.view">
+        <field name="name">account.payment.list.inherit.cz_eet</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_tree"/>
+        <field name="arch" type="xml">
+            <field name="state" position="after">
+                <field name="eet_state" widget="badge" optional="hide"
+                       decoration-danger="eet_state == 'error'"
+                       decoration-info="eet_state == 'to_send'"
+                       decoration-success="eet_state == 'sent'"
+                       decoration-muted="eet_state == 'verified'"/>
+            </field>
+        </field>
+    </record>
+</odoo>

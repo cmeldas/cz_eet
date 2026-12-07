@@ -8,9 +8,10 @@ import requests
 from odoo import Command
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import tagged
-from odoo.tools import BinaryBytes
+from odoo.tools import SQL, BinaryBytes
 
 from odoo.addons.cz_eet.models import eet_soap
+from odoo.addons.cz_eet.tests.common import make_certificate
 from odoo.addons.point_of_sale.tests.common import TestPoSCommon
 
 PLAYGROUND_P12 = Path(eet_soap.__file__).resolve().parents[1] / "static" / "playground" / "CA_EET-Playground-CZ8551015704.p12"
@@ -36,10 +37,24 @@ RESPONSE_TEMPORARY = odpoved(
 RESPONSE_SIGNATURE_ERROR = odpoved(
     b'<eet:Hlavicka dat_odmit="2026-09-13T10:00:00+02:00"/><eet:Chyba kod="4" test="true">Neplatny podpis SOAP zpravy</eet:Chyba>'
 )
+RESPONSE_EIC_ERROR = odpoved(
+    b'<eet:Hlavicka dat_odmit="2026-09-13T10:00:00+02:00"/>'
+    b'<eet:Chyba kod="6" test="true">Neplatny EIC poplatnika</eet:Chyba>'
+)
+SIGNED_RESPONSE = Path(eet_soap.__file__).resolve().parents[1] / "tests" / "files" / "playground.odpoved.pok.xml"
 RESPONSE_OVERENI_OK = odpoved(
     b'<eet:Hlavicka uuid_zpravy="x" dat_odmit="2026-09-13T10:00:00+02:00"/>'
     b'<eet:Chyba kod="0" test="true">Datovou zpravu evidovane trzby v overovacim modu se podarilo zpracovat</eet:Chyba>'
 )
+
+
+def force_environment(settings, environment):
+    """Přepne prostředí bez kontroly certifikátu (testovací certifikát FS je jen pro playground)."""
+    settings.env.flush_all()
+    settings.env.cr.execute(
+        SQL("UPDATE %s SET eet_environment = %s WHERE id IN %s", SQL.identifier(settings._table), environment, tuple(settings.ids))
+    )
+    settings.invalidate_recordset()
 
 
 def fake_response(xml, status_code=200):
@@ -121,12 +136,54 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertEqual(self.config.eet_url, eet_soap.URL_PLAYGROUND)
 
     def test_certificate_issuer(self):
-        """Testovací certifikát FS je z CA playgroundu; na produkci pokladna upozorní."""
+        """Testovací certifikát FS je z CA playgroundu; pro produkci ho zapnutá evidence nepřijme."""
         self.assertEqual(self.config.eet_certificate_issuer, "playground")
         self.assertFalse(self.config.eet_certificate_warning)
-        self.config.eet_environment = "production"
+        with self.assertRaises(ValidationError):
+            self.config.eet_environment = "production"
+        # S vypnutou evidencí jde nastavení připravit, jen upozorní.
+        self.config.write({"eet_enabled": False, "eet_environment": "production"})
         self.assertEqual(self.config.eet_certificate_issuer, "playground")
         self.assertIn("odmítne", self.config.eet_certificate_warning)
+        with self.assertRaises(ValidationError):
+            self.config.eet_enabled = True
+
+    def test_neutralized_database(self):
+        """Kopie databáze: neutralizace evidenci vypne, do produkce jen v ověřovacím módu."""
+        # Vlastní certifikát (ne CA EET) jde použít pro obě prostředí, takže se tu ověřuje jen neutralizace.
+        self.config.eet_certificate_id = make_certificate(self.env, self.company)
+        neutralize_sql = (Path(eet_soap.__file__).resolve().parents[1] / "data" / "neutralize.sql").read_text()
+        self.env.flush_all()
+        self.env.cr.execute(neutralize_sql)
+        self.config.invalidate_recordset(["eet_enabled"])
+        self.assertFalse(self.config.eet_enabled)
+
+        self.env["ir.config_parameter"].sudo().set_bool("database.is_neutralized", True)
+        self.config.write({"eet_enabled": True, "eet_environment": "production", "eet_overeni": True})
+        with self.assertRaises(ValidationError):
+            self.config.eet_overeni = False
+
+        # Tržba, která se do kopie dostala z ostrého provozu, se do produkce neodešle.
+        server = FakeServer()
+        trzba = self.env["eet.trzba"].create({
+            **self.config._eet_trzba_values(),
+            "overeni": False,
+            "porad_cis": "KOPIE-1",
+            "dat_trzby": "2027-01-05 10:00:00",
+            "celk_trzba": 100.0,
+        })
+        with patch(POST_TARGET, server):
+            trzba._send()
+        self.assertEqual(trzba.state, "error")
+        self.assertIn("Neutralizovaná", trzba.error_text)
+        self.assertEqual(trzba.attempts, 0)
+        self.assertFalse(server.requests)
+
+    def test_unknown_issuer_only_warns(self):
+        """Certifikát od neznámé CA (třeba nová SubCA EET) nic neblokuje, jen upozorní."""
+        self.config.write({"eet_certificate_id": make_certificate(self.env, self.company).id, "eet_environment": "production"})
+        self.assertEqual(self.config.eet_certificate_issuer, "unknown")
+        self.assertIn("nevydala", self.config.eet_certificate_warning)
 
     def test_id_pokl_default_from_name(self):
         config = self.env["pos.config"].create({"name": "Obchůdek – okénko"})
@@ -410,7 +467,7 @@ class TestEetPosOrder(TestPoSCommon):
         """Tržba si drží prostředí a EIČ z okamžiku vzniku i po přepnutí pokladny."""
         with patch(POST_TARGET, FakeServer(RESPONSE_POK)):
             order = self._create_paid_order()
-            self.config.eet_environment = "production"
+            force_environment(self.config, "production")
             self.assertEqual(order.eet_trzba_ids._get_url(), eet_soap.URL_PLAYGROUND)
 
     # ------------------------------------------------------------------
@@ -459,7 +516,7 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertIn("TESTOVACÍ REŽIM – POK NENÍ PLATNÝ", html, "playground se na účtence označí")
 
     def test_receipt_production_has_no_test_note(self):
-        self.config.eet_environment = "production"
+        force_environment(self.config, "production")
         with patch(POST_TARGET, FakeServer(RESPONSE_POK)):
             order = self._create_paid_order()
             self.env["pos.order"].eet_send_now([order.id])
@@ -476,7 +533,8 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertNotIn("POK:", html)
 
     def test_receipt_overeni(self):
-        self.config.write({"eet_environment": "production", "eet_overeni": True})
+        self.config.eet_overeni = True
+        force_environment(self.config, "production")
         with patch(POST_TARGET, FakeServer(RESPONSE_OVERENI_OK)):
             order = self._create_paid_order()
             self.env["pos.order"].eet_send_now([order.id])
@@ -491,6 +549,151 @@ class TestEetPosOrder(TestPoSCommon):
         html = self._receipt_html(order)
         self.assertNotIn("EIČ:", html)
         self.assertNotIn("EET –", html)
+
+    # ------------------------------------------------------------------
+    # Oprava zamítnuté tržby
+    # ------------------------------------------------------------------
+
+    def test_correction_uses_current_settings(self):
+        """Po opravě nastavení vznikne nová tržba se stejnými údaji a novým označením pokladny."""
+        server = FakeServer(RESPONSE_EIC_ERROR, RESPONSE_POK)
+        with patch(POST_TARGET, server):
+            order = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([order.id])
+            original = order.eet_trzba_ids
+            self.assertEqual(original.state, "error")
+            self.config.eet_id_pokl = "TEST-OPRAVA"
+            original.action_correct()
+        correction = order.eet_trzba_ids - original
+        self.assertEqual(original.state, "replaced")
+        self.assertEqual(correction.correction_of_id, original)
+        self.assertEqual(correction.state, "sent")
+        self.assertEqual(correction.id_pokl, "TEST-OPRAVA")
+        self.assertEqual(
+            (correction.porad_cis, correction.dat_trzby, correction.celk_trzba),
+            (original.porad_cis, original.dat_trzby, original.celk_trzba),
+        )
+        self.assertIn(b'prvni_zaslani="false"', server.requests[1][1], "tutéž tržbu už server jednou viděl")
+        self.assertIn(b'id_pokl="TEST-OPRAVA"', server.requests[1][1])
+        self.assertEqual((order.eet_state, order.eet_pok), ("sent", POK))
+        self.assertEqual(original.action_view_correction()["res_id"], correction.id)
+        with self.assertRaises(UserError):
+            correction.action_correct()
+
+    # ------------------------------------------------------------------
+    # Upozornění pro odpovědnou osobu
+    # ------------------------------------------------------------------
+
+    def _activities(self, records, xmlid):
+        return self.env["mail.activity"].sudo().search([
+            ("res_model", "=", records._name),
+            ("res_id", "in", records.ids),
+            ("activity_type_id", "=", self.env.ref(xmlid).id),
+        ])
+
+    def test_alert_for_error_until_fixed(self):
+        """Tržba v chybě dostane jednu aktivitu, po zaevidování se sama uzavře."""
+        responsible = self.env["res.users"].create({"name": "Účetní EET", "login": "eet_ucetni"})
+        self.company.eet_responsible_user_id = responsible
+        self.config.eet_certificate_id = make_certificate(self.env, self.company)
+        force_environment(self.config, "production")
+        with patch(POST_TARGET, FakeServer(RESPONSE_SIGNATURE_ERROR, RESPONSE_SIGNATURE_ERROR)):
+            first = self._create_paid_order()
+            second = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([first.id, second.id])
+        trzby = (first | second).eet_trzba_ids
+        self.assertEqual(set(trzby.mapped("state")), {"error"})
+
+        self.env["eet.trzba"]._cron_check()
+        self.env["eet.trzba"]._cron_check()
+        activity = self._activities(trzby, "cz_eet.mail_activity_type_eet_problem")
+        self.assertEqual(len(activity), 1, "jedna aktivita na pokladnu, opakovaná kontrola ji nezdvojí")
+        self.assertEqual(activity.res_id, first.eet_trzba_ids.id, "visí na nejstarší tržbě")
+        self.assertEqual(activity.user_id, responsible)
+        self.assertIn("2 tržeb", activity.summary)
+
+        with patch(POST_TARGET, FakeServer(RESPONSE_POK)):
+            first.eet_trzba_ids.action_send()
+        self.env["eet.trzba"]._cron_check()
+        self.assertFalse(self._activities(first.eet_trzba_ids, "cz_eet.mail_activity_type_eet_problem"))
+        self.assertEqual(len(self._activities(trzby, "cz_eet.mail_activity_type_eet_problem")), 1,
+                         "zbylá chybová tržba dostane novou aktivitu")
+
+    def test_alert_for_long_waiting(self):
+        """Neodeslaná tržba (výpadek) se hlásí až po 12 hodinách; playground a test spojení vůbec."""
+        self.config.eet_certificate_id = make_certificate(self.env, self.company)
+        force_environment(self.config, "production")
+        with patch(POST_TARGET, FakeServer(requests.ConnectionError("offline"))):
+            order = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([order.id])
+        trzba = order.eet_trzba_ids
+        self.assertEqual(trzba.state, "to_send")
+        self.env["eet.trzba"]._cron_check()
+        self.assertFalse(self._activities(trzba, "cz_eet.mail_activity_type_eet_problem"))
+
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE eet_trzba SET create_date = now() - interval '13 hours' WHERE id = %s", [trzba.id])
+        trzba.invalidate_recordset()
+        self.env["eet.trzba"]._cron_check()
+        activity = self._activities(trzba, "cz_eet.mail_activity_type_eet_problem")
+        self.assertEqual(len(activity), 1)
+        self.assertIn("Čeká na odeslání", activity.note)
+
+    def test_alert_ignores_playground(self):
+        with patch(POST_TARGET, FakeServer(RESPONSE_SIGNATURE_ERROR)):
+            order = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([order.id])
+        self.assertEqual(order.eet_trzba_ids.state, "error")
+        self.env["eet.trzba"]._cron_check()
+        self.assertFalse(self._activities(order.eet_trzba_ids, "cz_eet.mail_activity_type_eet_problem"))
+
+    def test_certificate_expiry_alert(self):
+        """30 dní před koncem platnosti aktivita na certifikátu; po výměně se uzavře."""
+        expiring = make_certificate(self.env, self.company, days_valid=20, name="EET končí")
+        self.config.eet_certificate_id = expiring
+        self.env["eet.trzba"]._cron_check()
+        self.env["eet.trzba"]._cron_check()
+        activity = self._activities(expiring, "cz_eet.mail_activity_type_eet_certificate")
+        self.assertEqual(len(activity), 1)
+        self.assertIn("Obnovit pokladní certifikát", activity.summary)
+        self.assertIn(self.config.name, activity.note)
+
+        fresh = make_certificate(self.env, self.company, days_valid=366, name="EET nový")
+        self.config.eet_certificate_id = fresh
+        self.env["eet.trzba"]._cron_check()
+        self.assertFalse(self._activities(expiring, "cz_eet.mail_activity_type_eet_certificate"))
+        self.assertFalse(self._activities(fresh, "cz_eet.mail_activity_type_eet_certificate"))
+
+    # ------------------------------------------------------------------
+    # Kontrola podpisu odpovědi (volitelná)
+    # ------------------------------------------------------------------
+
+    def test_response_signature_check(self):
+        """Skutečná podepsaná odpověď z playgroundu projde, změněná ne; POK se uloží vždy."""
+        signed = SIGNED_RESPONSE.read_bytes()
+        with patch(POST_TARGET, FakeServer(signed)):
+            order = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([order.id])
+        self.assertEqual(order.eet_trzba_ids.response_signature, "not_checked", "bez zapnuté kontroly se nekontroluje")
+
+        self.company.eet_check_response_signature = True
+        with patch(POST_TARGET, FakeServer(signed)):
+            order = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([order.id])
+        trzba = order.eet_trzba_ids
+        self.assertEqual((trzba.state, trzba.response_signature), ("sent", "valid"), trzba.response_signature_note)
+        self.assertFalse(self._activities(trzba, "cz_eet.mail_activity_type_eet_signature"))
+
+        tampered = signed.replace(b'pok="b5003c33', b'pok="c5003c33')
+        with patch(POST_TARGET, FakeServer(tampered, tampered)):
+            first = self._create_paid_order()
+            second = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([first.id, second.id])
+        trzby = (first | second).eet_trzba_ids
+        self.assertEqual(set(trzby.mapped("state")), {"sent"}, "POK se uloží i s vadným podpisem")
+        self.assertEqual(set(trzby.mapped("response_signature")), {"invalid"})
+        self.assertEqual(len(self._activities(trzby, "cz_eet.mail_activity_type_eet_signature")), 1,
+                         "jedna otevřená aktivita stačí")
 
     # ------------------------------------------------------------------
     # Data modulu

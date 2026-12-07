@@ -12,7 +12,7 @@ import hashlib
 import re
 import unicodedata
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytz
@@ -54,11 +54,27 @@ XSD_PATH = Path(__file__).resolve().parents[1] / "static" / "xsd" / "EETXMLSchem
 
 # Certifikáty CA EET z eet.gov.cz (dokumenty ke stažení): vydávající SubCA a kořenová CA
 # pro každé prostředí. Když FS vydá novou SubCA (platí 4 roky), přidat sem její soubor.
+# Zneplatnění (CRL) modul nekontroluje, dělá to server u každé zprávy. Distribuční body
+# produkce podle přístupových informací FS 1.2 (11. 11. 2026): SubCA
+# https://ca.caeet.gov.cz/crldp/subca_2026.crl (vydává se každých 8 h, platí 24 h),
+# kořenová CA https://ca.caeet.gov.cz/crldp/rcaeet.crl. Playground CRL nemá.
 CA_DIR = Path(__file__).resolve().parents[1] / "data" / "ca"
 CA_FILES = {
     "production": ("ca_eet-sub_prod.pem", "ca_eet-root_prod.pem"),
     "playground": ("ca_eet-sub_cert-playground.crt", "ca_eet-root_cert-playground.crt"),
 }
+
+# Potvrzení s POK podepisuje společné technické zařízení správce daně certifikátem GFŘ od I.CA
+# (přístupové informace 1.2, kap. 3.3: I.CA Public CA/RSA 06/2022 ← I.CA Root CA/RSA 05/2022,
+# sériová čísla 100001063 a 100000002, https://www.ica.cz/korenove-certifikaty).
+# Chybové odpovědi a odpovědi ověřovacího módu podepsané nejsou (popis rozhraní, tabulka 1).
+ICA_FILES = ("ica_public_ca_rsa_06_2022.pem", "ica_root_ca_rsa_05_2022.pem")
+GFR_ORGANIZATION_ID = "NTRCZ-72080043"
+FS_SIGNER_NAMES = {
+    "production": "Spolecne technicke zarizeni spravce dane EET",
+    "playground": "NEOSTRE - playground prostredi EET",
+}
+OID_ORGANIZATION_IDENTIFIER = x509.ObjectIdentifier("2.5.4.97")
 
 
 def _tag(namespace: str, name: str) -> str:
@@ -146,6 +162,80 @@ def _issuing_cas() -> dict:
         if _issued_by(sub, root):
             cas[environment] = sub
     return cas
+
+
+@functools.lru_cache(maxsize=1)
+def _ica_certificates() -> tuple[x509.Certificate, x509.Certificate]:
+    """(I.CA Public CA/RSA 06/2022, I.CA Root CA/RSA 05/2022) přibalené k modulu."""
+    public, root = (x509.load_pem_x509_certificate((CA_DIR / name).read_bytes()) for name in ICA_FILES)
+    return public, root
+
+
+def _validity(certificate: x509.Certificate) -> tuple[datetime, datetime]:
+    """Platnost certifikátu v UTC; starší ``cryptography`` (Debian v Odoo image) nemá ``*_utc``."""
+    try:
+        return certificate.not_valid_before_utc, certificate.not_valid_after_utc
+    except AttributeError:
+        return (
+            certificate.not_valid_before.replace(tzinfo=timezone.utc),
+            certificate.not_valid_after.replace(tzinfo=timezone.utc),
+        )
+
+
+def _name_values(name: x509.Name, oid: x509.ObjectIdentifier) -> list[str]:
+    return [attribute.value for attribute in name.get_attributes_for_oid(oid)]
+
+
+def verify_response(content: bytes, environment: str, at: datetime | None = None) -> tuple[str, str]:
+    """Kontrola elektronického podpisu potvrzovací zprávy (odpovědi s POK) správce daně.
+
+    Vrací ``(stav, poznámka)``, stav je ``valid``, ``invalid`` nebo ``missing``. Ověřuje, že:
+    podpis pokrývá právě ``soap:Body`` (ochrana proti podstrčení jiného těla), otisk těla
+    i RSA podpis sedí, certifikát patří GFŘ a jménem odpovídá prostředí, vydala ho
+    I.CA Public CA/RSA 06/2022 (a tu kořenová I.CA Root CA/RSA 05/2022) a v čase ``at``
+    (výchozí teď; naivní = UTC) platil. Zneplatnění certifikátu GFŘ (CRL I.CA) se nekontroluje.
+    """
+    try:
+        root = etree.fromstring(content)
+    except etree.XMLSyntaxError as error:
+        return "invalid", f"Odpověď není platné XML: {error}"
+    security = root.find(f".//{_tag(NS_WSSE, 'Security')}")
+    signature = security.find(_tag(NS_DS, "Signature")) if security is not None else None
+    if signature is None:
+        return "missing", "Odpověď s POK nemá elektronický podpis správce daně."
+
+    body = root.find(_tag(NS_SOAP, "Body"))
+    body_id = body.get(_tag(NS_WSU, "Id")) if body is not None else None
+    references = signature.findall(f"{_tag(NS_DS, 'SignedInfo')}/{_tag(NS_DS, 'Reference')}")
+    if not body_id or len(references) != 1 or references[0].get("URI") != "#" + body_id:
+        return "invalid", "Podpis nepokrývá tělo odpovědi."
+    try:
+        check = verify_envelope(content)
+    except (ValueError, TypeError, AttributeError) as error:
+        return "invalid", f"Podpis nejde ověřit: {error}"
+    if not check["digest_ok"]:
+        return "invalid", "Otisk těla odpovědi nesouhlasí s podpisem (odpověď byla změněna)."
+    if not check["signature_ok"]:
+        return "invalid", "Podpis odpovědi nesouhlasí s přiloženým certifikátem."
+
+    certificate = check["certificate"]
+    common_names = _name_values(certificate.subject, x509.NameOID.COMMON_NAME)
+    signer = common_names[0] if common_names else "?"
+    if GFR_ORGANIZATION_ID not in _name_values(certificate.subject, OID_ORGANIZATION_IDENTIFIER):
+        return "invalid", f"Certifikát podpisu nepatří Generálnímu finančnímu ředitelství ({signer})."
+    if signer != FS_SIGNER_NAMES.get(environment):
+        return "invalid", f"Odpověď podepsal „{signer}“, pro toto prostředí se čeká „{FS_SIGNER_NAMES.get(environment)}“."
+    ica_public, ica_root = _ica_certificates()
+    if not (_issued_by(certificate, ica_public) and _issued_by(ica_public, ica_root)):
+        return "invalid", "Certifikát podpisu nevydala I.CA Public CA/RSA 06/2022."
+
+    at = at or datetime.now(timezone.utc)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    valid_from, valid_to = _validity(certificate)
+    if not valid_from <= at <= valid_to:
+        return "invalid", f"Certifikát podpisu v době odpovědi neplatil ({valid_from:%d. %m. %Y} – {valid_to:%d. %m. %Y})."
+    return "valid", f"{signer}, certifikát I.CA platný do {valid_to:%d. %m. %Y}"
 
 
 def certificate_environment(certificate_der: bytes) -> str | None:
@@ -330,12 +420,25 @@ def verify_envelope(envelope: bytes) -> dict:
 
 
 def post_envelope(url: str, payload: bytes, timeout: float = DEFAULT_TIMEOUT) -> requests.Response:
-    """HTTP POST podepsané obálky (SOAP 1.1). Výjimky ``requests`` nechává projít."""
+    """HTTP POST podepsané obálky (SOAP 1.1). Výjimky ``requests`` nechává projít.
+
+    Pravidla FS pro spojení (přístupové informace 1.2, kap. 2.1 a 3.2):
+
+    - Server se volá DNS jménem z adresy služby, nikdy IP adresou. Produkce vyvažuje zátěž
+      přes DNS (záznam vrací víc adres podle dostupnosti), pokladna musí jméno přeložit při
+      každém novém spojení a respektovat TTL. Proto ``requests.post`` bez sdílené session:
+      každé volání otevře nové spojení a jméno přeloží znovu, adresu si nic nepamatuje.
+    - Certifikát serveru (DigiCert EV, může se měnit) se ověřuje proti systémovému úložišti
+      certifikátů. V Odoo image ukazuje ``certifi`` na ``/etc/ssl/certs/ca-certificates.crt``.
+      Certifikát ani klíč serveru se nepinuje. ``REQUESTS_CA_BUNDLE`` platí dál (lokální
+      vývoj za antivirem, který podvrhuje certifikáty).
+    """
     return requests.post(
         url,
         data=payload,
         headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": SOAP_ACTION},
         timeout=timeout,
+        verify=True,
     )
 
 
@@ -368,7 +471,9 @@ def parse_response(content: bytes) -> dict:
         result["fault"] = " ".join((fault.findtext("faultstring") or "SOAP Fault").split())
         return result
 
-    odpoved = root.find(f".//{_tag(NS_EET, 'Odpoved')}")
+    # Jen z těla zprávy: podpis odpovědi pokrývá právě soap:Body.
+    body = root.find(_tag(NS_SOAP, "Body"))
+    odpoved = body.find(_tag(NS_EET, "Odpoved")) if body is not None else None
     if odpoved is None:
         raise ValueError("Odpověď neobsahuje element Odpoved.")
 

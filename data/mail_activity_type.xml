@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="mail_activity_type_eet_certificate" model="mail.activity.type">
+        <field name="name">EET: obnovit certifikát</field>
+        <field name="summary">Obnovit pokladní certifikát EET</field>
+        <field name="res_model">certificate.certificate</field>
+        <field name="icon">key</field>
+        <field name="decoration_type">warning</field>
+    </record>
+    <record id="mail_activity_type_eet_problem" model="mail.activity.type">
+        <field name="name">EET: tržby nezaevidované</field>
+        <field name="summary">Tržby EET v chybě nebo neodeslané</field>
+        <field name="res_model">eet.trzba</field>
+        <field name="icon">warning</field>
+        <field name="decoration_type">danger</field>
+    </record>
+    <record id="mail_activity_type_eet_signature" model="mail.activity.type">
+        <field name="name">EET: podpis odpovědi</field>
+        <field name="summary">Nesouhlasí podpis odpovědi správce daně</field>
+        <field name="res_model">eet.trzba</field>
+        <field name="icon">security</field>
+        <field name="decoration_type">warning</field>
+    </record>
+</odoo>

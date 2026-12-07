@@ -2,13 +2,15 @@
 
 Odoo 20 modul (větev `20.0`; verze pro Odoo 19 je na větvi `19.0`) pro **elektronickou evidenci tržeb 2.0** (zákon o evidenci tržeb ve znění
 účinném od 1. 1. 2027, rozhraní Finanční správy **v4.1**). Po zaplacení objednávky
-v pokladně sestaví datovou zprávu `<Trzba>`, podepíše ji pokladním certifikátem a odešle
-správci daně; potvrzovací kód (**POK**) uloží k objednávce a tiskne na účtenku.
+v pokladně nebo po potvrzení platby zákazníka v účetnictví sestaví datovou zprávu `<Trzba>`,
+podepíše ji pokladním certifikátem a odešle správci daně; potvrzovací kód (**POK**) uloží
+k objednávce nebo platbě a tiskne na účtenku a doklad o platbě.
 
 Podklady: zákon č. 180/2026 Sb. o evidenci tržeb, [eet.gov.cz/pro-vyvojare](https://eet.gov.cz/cs/pro-vyvojare) –
 Popis rozhraní v1.2 (25. 8. 2026; anglická v1.2a z 2. 10. jen opravuje délku `porad_cis` na 1–25),
 `EETXMLSchema.xsd` 4.1, vzorové zprávy `CZ*.eet.v4.req.xml`, metodika **Popis položek datové zprávy
-s příklady** v1.0 (5. 10. 2026), přístupové informace k playgroundu a produkci v1.1, certifikáty CA EET.
+s příklady** v1.0 (5. 10. 2026), přístupové a provozní informace k playgroundu a produkci v1.2
+(11. 11. 2026), certifikáty CA EET.
 
 ## Co dělá
 
@@ -26,7 +28,11 @@ s příklady** v1.0 (5. 10. 2026), přístupové informace k playgroundu a produ
   `eic_popl|id_jednotky|id_pokl|porad_cis|dat_trzby|celk_trzba`.
 - **Chyby**: dočasná chyba (`-1`), síťová chyba a SOAP Fault s HTTP 5xx se opakují
   automaticky; kritické chyby (XSD `3`, podpis `4`, EIČ `6`, velikost `7`, technická `8`)
-  skončí ve stavu *Chyba* a čekají na opravu nastavení a tlačítko *Odeslat znovu*.
+  skončí ve stavu *Chyba*. *Odeslat znovu* pošle stejné údaje (např. po doplnění certifikátu),
+  *Opravit podle nastavení* vytvoří novou tržbu se stejným číslem, datem a částkou, ale
+  s aktuálním prostředím, EIČ, evidenční jednotkou a označením pokladny (po opravě překlepu
+  v nastavení). Původní zůstane jako *Nahrazeno opravou* i se svou zprávou a chybou, oprava
+  odchází s `prvni_zaslani="false"`.
 - **Storno / vratka** = tržba se zápornou částkou (nová zpráva, nepáruje se na původní).
 - **Ověřovací mód** (`overeni="true"`): server zprávu jen zvaliduje (kód `0`), nic neeviduje,
   záznam má stav *Ověřeno*. Tlačítko *Otestovat spojení* v nastavení pošle zkušební tržbu
@@ -34,6 +40,69 @@ s příklady** v1.0 (5. 10. 2026), přístupové informace k playgroundu a produ
 - Účtenka: „EET – tržba zaevidována, POK: …“ / „ověřovací mód“ / „režim offline“,
   EIČ, označení pokladny a jednotky; na playgroundu nebo v ověřovacím módu navíc
   **TESTOVACÍ REŽIM – POK NENÍ PLATNÝ**.
+- **Platby v účetnictví** (deník hotovosti nebo banky se zapnutou evidencí, viz níže).
+- **Upozornění** odpovědné osobě jako aktivity: certifikát končí, tržby nezaevidované,
+  nesouhlasí podpis odpovědi (viz níže).
+- **Kopie databáze**: neutralizace evidenci vypne, do produkce pak jen ověřovací mód (viz níže).
+
+## Platby v účetnictví
+
+Tržbou je **přijatá platba**, ne faktura: úhrada faktury hotově nebo kartou na terminálu.
+Deník se nastavuje v Účetnictví → Konfigurace → Deníky → záložka **EET** (jen deníky hotovosti
+a banky): stejná pole jako u pokladny, vlastní označení pokladny (např. `FAKTURY-1`) a evidenční
+jednotka, test spojení. Pole a kontroly sdílí pokladna i deník (`eet.settings.mixin`).
+
+- **Potvrzení** platby zákazníka (`account.payment.action_post`, i z průvodce *Zaplatit* na faktuře)
+  zaeviduje její částku v měně firmy, vrácení peněz zákazníkovi (odchozí platba) zápornou.
+- **Vrácení do konceptu** nebo **zrušení** pošle storno se zápornou částkou, nové potvrzení
+  zase kladnou tržbu. Eviduje se vždy jen rozdíl proti už evidovanému, takže se nic nezdvojí.
+- `porad_cis` je číslo platby, další tržby téže platby mají příponu `-2`, `-3`…; `dat_trzby` je
+  okamžik potvrzení.
+- Platby dodavatelům a platby z uzávěrky pokladny (`pos_session_id`, `pos_payment_method_id`)
+  se přeskočí, ty eviduje pokladna. **Bankovní převody se neevidují**: na deníku banky evidenci
+  zapnout jen tehdy, když se na něj účtuje platební terminál.
+- Odesílá se **až po commitu** potvrzení (`cr.postcommit`), aby správce daně neměl tržbu, ke
+  které se v Odoo transakce vrátila; POK je vidět po obnovení formuláře. Cron za minutu je záloha.
+- Na platbě je stav EET, POK, tlačítko *Tržby EET* a *Odeslat EET* (doeviduje i platbu potvrzenou
+  před zapnutím evidence). Doklad o platbě (*Tisk → Doklad o platbě*) tiskne POK, EIČ,
+  provozovnu, pokladnu a číslo. Fronta tržeb je i v Účetnictví → Zákazníci → *Evidence tržeb (EET)*.
+
+## Upozornění
+
+Hodinový cron *EET: kontrola certifikátů a nezaevidovaných tržeb* zakládá aktivity **odpovědné
+osobě** (Pokladna → Nastavení → *Upozornění (pro celou firmu)*; bez vyplnění administrátor).
+Odpovědná osoba potřebuje práva administrátora, jinak certifikát z aktivity neotevře.
+
+- **Certifikát končí** do 30 dní a používá ho zapnutá pokladna nebo deník: aktivita na certifikátu
+  (s výčtem pokladen a deníků), po výměně certifikátu se sama uzavře.
+- **Tržby nezaevidované** (jen produkce, jen tržby s objednávkou nebo platbou, ne test spojení):
+  v chybě, nebo čekají na odeslání déle než 12 hodin (`ir.config_parameter` `cz_eet.alert_hours`;
+  servisní okno FS je čtvrtek 20–6 h, zákon dává 48 h). Jedna aktivita na pokladnu nebo deník,
+  visí na nejstarší problémové tržbě, sama se uzavře, když ta projde.
+- **Podpis odpovědi nesouhlasí** (jen se zapnutou kontrolou, viz níže): jedna otevřená aktivita,
+  další vadné podpisy ukáže filtr *Podpis odpovědi nesouhlasí*.
+
+## Kontrola podpisu odpovědi (volitelná)
+
+V nastavení *Kontrolovat podpis odpovědi* (na firmě). Podepsaná jsou jen potvrzení s POK (ostrý
+mód, produkce i playground), chybové odpovědi a ověřovací mód podpis nemají (popis rozhraní,
+tabulka 1). `eet_soap.verify_response` kontroluje, že podpis pokrývá právě `soap:Body` (a odpověď
+se čte jen z něj), otisk a RSA podpis, že certifikát má `organizationIdentifier` GFŘ
+`NTRCZ-72080043` a jméno podle prostředí (*Spolecne technicke zarizeni spravce dane EET* /
+*NEOSTRE - playground prostredi EET*), že ho vydala **I.CA Public CA/RSA 06/2022** a tu **I.CA Root
+CA/RSA 05/2022** (`data/ca/ica_*.pem`, sériová čísla 100001063 a 100000002 podle přístupových
+informací 1.2) a že v čase přijetí platil. Zneplatnění certifikátu GFŘ (CRL I.CA) se nekontroluje.
+**POK se uloží vždy**, výsledek je v poli *Podpis odpovědi* a při nesouladu přijde aktivita.
+Test používá skutečnou podepsanou odpověď z playgroundu ze 7. 12. 2026
+(`tests/files/playground.odpoved.pok.xml`).
+
+## Kopie databáze
+
+`data/neutralize.sql` vypne evidenci na všech pokladnách a denících při neutralizaci (`odoo
+neutralize`, kopie s neutralizací ve správci databází, staging na odoo.sh). Nastavení zůstane.
+V neutralizované databázi (`database.is_neutralized`) jde evidenci zapnout znovu, ale do
+produkce jen v ověřovacím módu; tržba z ostrého provozu, která v kopii zůstala ve frontě, skončí
+v chybě a neodejde.
 
 ## Co se posílá
 
@@ -106,31 +175,67 @@ Evidence tržeb: nejdřív založit evidenční jednotku, pak vygenerovat certif
 Certifikáty, rozsah *EET – pokladní certifikát*, heslo z DIS+) a vybrat u pokladny s prostředím
 Produkce. Datum konce platnosti je vidět v nastavení pokladny.
 
-**Kontrola vydavatele:** nastavení pokladny ukazuje, která CA EET certifikát vydala (produkce /
-playground), a varuje, když nesedí k prostředí pokladny nebo když ho CA EET nevydala vůbec (server
-by zprávy odmítl). Ověřuje se podpis certifikátu vydávající SubCA a SubCA kořenovou CA podle
+**Kontrola vydavatele:** nastavení pokladny i deníku ukazuje, která CA EET certifikát vydala
+(produkce / playground). Ověřuje se podpis certifikátu vydávající SubCA a SubCA kořenovou CA podle
 certifikátů z eet.gov.cz v `data/ca/` (produkce: *EETv2 NCA SubCA RSA 10/2026* ← *Root CA RSA
-09/2026*; playground: *SubCA/RootCA RSA 05/2026*). Platnost v čase a CRL kontroluje server.
-Varování nic neblokuje; když FS vydá novou SubCA, stačí přidat její soubor do `data/ca/`
-a `eet_soap.CA_FILES`.
+09/2026*; playground: *SubCA/RootCA RSA 05/2026*). Platnost v čase a zneplatnění (CRL) kontroluje
+server u každé zprávy, modul CRL nestahuje.
 
-Výměna certifikátu je zatím ruční (jednou za rok). Automatickou obnovu by šlo udělat přes API
+- Certifikát **pro jiné prostředí**, než je nastavené (produkční na playgroundu a naopak), zapnutá
+  evidence **nepřijme** (`ValidationError` při uložení), správce daně by zprávy stejně odmítl.
+  S vypnutou evidencí jde nastavení připravit, jen upozorní.
+- Certifikát od **neznámé CA** jen varuje: když FS vydá novou SubCA (platí 4 roky), modul by ji
+  jinak zablokoval. Pak stačí přidat její soubor do `data/ca/` a `eet_soap.CA_FILES`.
+
+CRL produkce podle přístupových informací 1.2 (11. 11. 2026; nahradily adresu
+`https://caeet.gov.cz/crldp` z verze 1.1): SubCA `https://ca.caeet.gov.cz/crldp/subca_2026.crl`
+(vydává se každých 8 h a do minuty po zneplatnění, platí 24 h), kořenová CA
+`https://ca.caeet.gov.cz/crldp/rcaeet.crl` (platí 365 dní). Playground CRL nemá.
+
+Profil pokladního certifikátu: CN = EIČ, RSA 2048, 366 dní, politika produkce
+`1.2.203.19122063.10.1.102.x.y`. Přibalený testovací certifikát playgroundu má politiku
+`1.2.203.19122063.10.2.102.0.1`, kdežto dokument 1.2 pro playground uvádí
+`1.3.6.1.4.1.23624.10.1.71.1.1` (stejné OID jako u podpisového certifikátu GFŘ, nejspíš chyba
+v dokumentu). Balíček `CAEET_Playground_2026_v1.zip` na eet.gov.cz je 7. 12. 2026 pořád v1, modul
+OID nekontroluje. Testovací certifikát platí do 14. 5. 2027.
+
+Výměna certifikátu je zatím ruční (jednou za rok, 30 dní předem přijde aktivita). **TODO:**
+automatická obnova přes API
 CA EET (`caeetapi_jwt.yml`, aktualizováno 30. 9. 2026): `POST /request/renew` → `GET
 /request/{reqId}/status` → `POST /request/{reqId}/claim-download` (PKCS#12 a heslo) → `POST
-/request/{reqId}/ack-download`, autentizace JWT podepsaným stávajícím certifikátem.
+/request/{reqId}/ack-download`, autentizace JWT podepsaným stávajícím certifikátem. Kontrola
+7. 12. 2026: `caeetapi_jwt.zip`, který stránka dokumentů označuje jako v2.0 (30. 9. 2026), obsahuje
+tentýž `caeetapi_jwt.yml` z 29. 9. 2026 (OpenAPI 3.1, `info.version` 1.0.0), podle kterého je
+napsaný tenhle odstavec. Navíc má `GET /request/not-finished` (nedokončené žádosti) a servery
+`https://ca.caeet.gov.cz/api` (produkce), `ca.zkus…` (zkušební) a `ca.test…` (testovací).
 
 Adresy služby: playground `https://pg.trzbyeet.gov.cz/eet/services/EETServiceSOAP/v4`,
 produkce `https://trzbyeet.gov.cz/eet/services/EETServiceSOAP/v4` (přechodný režim od
-1. 11. 2026, ostré tržby od 1. 1. 2027; údržba čtvrtek 20:00–6:00). Produkční jméno 1. 11. 2026
-ráno ještě neresolvovalo (veřejné DNS bez záznamu A); pokladna s Produkcí pak tržby drží ve frontě
-a na účtenku tiskne „režim offline“, cron je odešle, až služba poběží.
+1. 11. 2026, ostré tržby od 1. 1. 2027; údržba zpravidla čtvrtek 20:00–6:00). Produkční jméno
+1. 11. 2026 ještě neresolvovalo; 7. 12. 2026 vrací dvě adresy IPv4 a dvě IPv6. Když služba
+neodpovídá, pokladna s Produkcí drží tržby ve frontě, na účtenku tiskne „režim offline“ a cron je
+odešle, až služba poběží.
+
+Spojení podle přístupových informací 1.2 (`eet_soap.post_envelope`, test
+`test_post_envelope_follows_fs_connection_rules`): server se volá **DNS jménem, nikdy IP adresou**.
+Produkce vyvažuje zátěž přes DNS, takže se jméno překládá při každém novém spojení podle TTL
+(`requests.post` bez sdílené session, adresa se nikde nepamatuje). Certifikát serveru (DigiCert EV,
+může se změnit) se ověřuje proti **systémovému úložišti certifikátů** a **nepinuje se**. V Odoo
+image `certifi` ukazuje na `/etc/ssl/certs/ca-certificates.crt`. TLS 1.2 a vyšší, bez klientského
+certifikátu.
 
 ## Nastavení pro Ranč Na Samotách
 
-| Pokladna | Prostředí | Jednotka | `id_pokl` |
+| Pokladna | Prostředí | Jednotka (druh v DIS+) | `id_pokl` |
 |---|---|---|---|
-| Obchůdek | Produkce (do 31. 12. 2026 ověřovací mód) | provozovna Samoty (číslo z DIS+) | `Obchudek` |
-| Trhy | Produkce; při vývoji Playground | „činnost mimo provozovnu“ (druhá jednotka z DIS+) | `Trhy` |
+| Obchůdek | Produkce (do 31. 12. 2026 ověřovací mód) | provozovna Samoty (`S` – pevná provozovna) | `Obchudek` |
+| Trhy | Produkce; při vývoji Playground | druhá jednotka (`M` – mobilní provozovna) | `Trhy` |
+| deník hotovosti (faktury placené hotově) | Produkce | provozovna Samoty, nebo kde se platba přijímá | vlastní, např. `FAKTURY` |
+
+Druh jednotky podle číselníku FS (dokument *Import evidenčních jednotek – struktura CSV*,
+26. 11. 2026, pro hromadný import v DIS+): `S` pevná, `M` mobilní provozovna, `A` automat,
+`I` web nebo aplikace, `D` dopravní prostředek, `P` poplatník. Do datové zprávy se druh neposílá,
+jen číslo jednotky.
 
 Doporučený postup: září–říjen 2026 obě pokladny proti playgroundu, od 1. 11. 2026 produkce
 v ověřovacím módu s ostrým certifikátem, od 1. 1. 2027 ověřovací mód vypnout.
@@ -214,6 +319,50 @@ Ověřeno 1. 11. 2026: testy v čisté DB s `pos_loyalty` 47/47, playground FS p
 čerpáním i stornem poukazu (POK `…-ff`, bez varování).
 
 Nasazení: `-u cz_eet` (nová pole na `eet.trzba`).
+
+## 20.0.1.2.0 (7. 12. 2026)
+
+Funkce, které měl navíc modul EET 2.0 od Origamis (srovnání 7. 12. 2026), a kontrola podle
+přístupových informací FS 1.2:
+
+- **Platby v účetnictví** (úhrada faktury hotově nebo kartou), nastavení na deníku; storno při
+  vrácení do konceptu nebo zrušení; POK na dokladu o platbě.
+- **Oprava zamítnuté tržby** podle aktuálního nastavení (*Opravit podle nastavení*, stav *Nahrazeno opravou*).
+- **Certifikát pro jiné prostředí** zapnutá evidence nepřijme (dřív jen varování).
+- **Kopie databáze**: `data/neutralize.sql` a pojistka proti ostrým tržbám v neutralizované DB.
+- **Upozornění** (aktivity, hodinový cron): certifikát končí do 30 dní, tržby v chybě nebo
+  neodeslané déle než 12 h, nesouhlasí podpis odpovědi. Odpovědná osoba a kontrola podpisu jsou
+  na firmě (pole `eet_responsible_user_id`, `eet_check_response_signature`).
+- **Volitelná kontrola podpisu odpovědi** (certifikát GFŘ od I.CA, certifikáty I.CA v `data/ca/`).
+- Spojení se službou výslovně podle FS 1.2 (DNS jméno, systémové úložiště, bez pinování), nové
+  adresy CRL v dokumentaci; odpověď se čte jen z `soap:Body`.
+- Nastavení pokladny je v mixinu `eet.settings.mixin` (sdílí ho `pos.config` i `account.journal`),
+  pole na pokladně se nemění. `eet.trzba` má `mail.thread` a aktivity (bez sledujících a zprávy
+  při založení), `config_id` už není povinné (tržba patří pokladně, nebo deníku).
+- Certifikát (`certificate.certificate`) má chatter kvůli aktivitám.
+
+Neděláme (rozhodnuto 7. 12. 2026): volbu platebních metod podléhajících EET (v pokladně se evidují
+všechny platby na místě včetně QR), číselník evidenčních jednotek, EIČ pověřujícího, historii XML
+všech pokusů (je jen poslední).
+
+Ověřeno 7. 12. 2026: čistá instalace s `pos_loyalty` 69/69 testů bez varování, aktualizace
+v `eet20_test` 67/67, upgrade 20.0.1.1.0 → 20.0.1.2.0 v `eet20_upg` bez varování (crony, typy
+aktivit, `config_id` bez NOT NULL, starší tržby se stavem podpisu *Nekontrolováno*), kontrolní cron
+nad touto kopií bez chyby. Podepsaná odpověď z playgroundu (POK `…-ff`) prošla kontrolou podpisu.
+Formuláře v prohlížeči nekontrolované (pohledy se validují při načtení modulu).
+
+Nasazení: `-u cz_eet` (nová pole, crony, typy aktivit). **Před nasazením zkontrolovat**, že každá
+pokladna se zapnutou evidencí má certifikát pro své prostředí: jinak upgrade projde, ale nastavení
+pokladny nepůjde uložit, dokud se certifikát nebo prostředí neopraví. Po nasazení vyplnit
+v nastavení pokladny *Odpovědnou osobu* (jinak administrátor) a případně zapnout *Kontrolovat
+podpis odpovědi*; deník pro faktury placené hotově nastavit na záložce EET.
+
+## TODO
+
+- **Automatická obnova pokladního certifikátu** přes API CA EET (`caeetapi_jwt.yml`, viz
+  Certifikáty): renew → status → claim-download → ack-download, JWT podepsaný stávajícím
+  certifikátem. Do té doby ruční výměna jednou za rok, 30 dní předem upozorní aktivita.
+- Vrácení zboží placeného poukazem se neřeší zvlášť (eviduje se součet vrácených peněz).
 
 ## Licence
 

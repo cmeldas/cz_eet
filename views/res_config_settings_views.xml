@@ -67,6 +67,23 @@
                                     string="Otestovat spojení" class="btn-link"/>
                         </div>
                     </setting>
+                    <setting id="eet_company_setting" string="Upozornění (pro celou firmu)"
+                             help="Platí pro pokladny i deníky účetnictví. Odpovědná osoba dostává aktivity: pokladní certifikát končí do 30 dní, tržby v chybě nebo neodeslané déle než 12 hodin, nesouhlasí podpis odpovědi.">
+                        <div class="content-group">
+                            <div class="row">
+                                <label for="eet_responsible_user_id" class="col-lg-4 o_light_label"/>
+                                <field name="eet_responsible_user_id" options="{'no_create': True}" placeholder="administrátor"/>
+                            </div>
+                            <div class="row mt8">
+                                <field name="eet_check_response_signature" class="col-lg-1"/>
+                                <label for="eet_check_response_signature" class="col-lg-10 o_light_label"/>
+                            </div>
+                            <div class="text-muted">
+                                Ověří elektronický podpis potvrzení s POK (certifikát GFŘ od I.CA). POK se uloží vždy,
+                                při nesouladu přijde jen upozornění.
+                            </div>
+                        </div>
+                    </setting>
                 </block>
             </xpath>
         </field>

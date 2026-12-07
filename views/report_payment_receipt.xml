@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Doklad o přijetí platby: údaje EET jako na účtence z pokladny. -->
+    <template id="report_payment_receipt_document_cz_eet" inherit_id="account.report_payment_receipt_document">
+        <xpath expr="//div[@name='payment_method']" position="after">
+            <t t-set="eet_trzba" t-value="o.eet_trzba_ids.filtered(lambda trzba: trzba.state != 'replaced')[:1]"/>
+            <div name="cz_eet" t-if="eet_trzba">
+                <div t-if="eet_trzba.pok">
+                    <strong>EET – POK:</strong> <span t-field="eet_trzba.pok"/>
+                </div>
+                <div t-elif="eet_trzba.state == 'verified'">
+                    <strong>EET:</strong> ověřovací mód, tržba není zaevidovaná
+                </div>
+                <div t-else="">
+                    <strong>EET:</strong> tržba evidována v režimu offline
+                </div>
+                <div>
+                    EIČ <span t-field="eet_trzba.eic_popl"/>,
+                    provozovna <span t-field="eet_trzba.id_jednotky"/>,
+                    pokladna <span t-field="eet_trzba.id_pokl"/>,
+                    číslo <span t-field="eet_trzba.porad_cis"/>
+                </div>
+                <div t-if="eet_trzba.environment == 'playground' or eet_trzba.overeni">
+                    <strong>TESTOVACÍ REŽIM – POK NENÍ PLATNÝ</strong>
+                </div>
+            </div>
+        </xpath>
+    </template>
+</odoo>

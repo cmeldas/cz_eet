@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_account_journal_form_cz_eet" model="ir.ui.view">
+        <field name="name">account.journal.form.inherit.cz_eet</field>
+        <field name="model">account.journal</field>
+        <field name="inherit_id" ref="account.view_account_journal_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='page_incoming_payments']" position="after">
+                <page string="EET" name="page_cz_eet" invisible="type not in ['cash', 'bank']">
+                    <div class="text-muted mb-3">
+                        Přijatá platba zákazníka na tomto deníku (úhrada faktury hotově nebo kartou) se po potvrzení
+                        zaeviduje, vrácení platby do konceptu nebo její zrušení pošle storno. Platby z uzávěrky
+                        pokladny eviduje pokladna, tady se přeskočí. Bankovní převody se neevidují: deník banky
+                        zapni jen pro platební terminál.
+                    </div>
+                    <group>
+                        <group string="Evidence">
+                            <field name="eet_enabled" string="Podléhá EET"/>
+                            <field name="eet_environment" widget="radio" invisible="not eet_enabled"/>
+                            <field name="eet_overeni" invisible="not eet_enabled"/>
+                            <field name="eet_url" invisible="not eet_enabled" class="text-break"/>
+                        </group>
+                        <group string="Poplatník a pokladní zařízení" invisible="not eet_enabled">
+                            <field name="eet_certificate_id" options="{'no_quick_create': True}"/>
+                            <field name="eet_certificate_valid_until" widget="relative_date" invisible="not eet_certificate_valid_until"/>
+                            <field name="eet_certificate_issuer" invisible="not eet_certificate_issuer"/>
+                            <field name="eet_eic" placeholder="CZ12345678"/>
+                            <field name="eet_id_jednotky"/>
+                            <field name="eet_id_pokl" placeholder="FAKTURY-1"/>
+                        </group>
+                    </group>
+                    <div class="alert alert-warning" role="alert" invisible="not eet_enabled or not eet_certificate_warning">
+                        <field name="eet_certificate_warning"/>
+                    </div>
+                    <button name="action_eet_test_connection" type="object" icon="power" string="Otestovat spojení"
+                            class="btn-link" invisible="not eet_certificate_id"/>
+                </page>
+            </xpath>
+        </field>
+    </record>
+</odoo>

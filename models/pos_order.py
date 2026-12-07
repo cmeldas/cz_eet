@@ -18,7 +18,7 @@ class PosOrder(models.Model):
     @api.depends("eet_trzba_ids.state", "eet_trzba_ids.pok")
     def _compute_eet_state(self):
         for order in self:
-            trzba = order.eet_trzba_ids[:1]
+            trzba = order.eet_trzba_ids.filtered(lambda trzba: trzba.state != "replaced")[:1]
             order.eet_state = trzba.state or False
             order.eet_pok = trzba.pok or False
 

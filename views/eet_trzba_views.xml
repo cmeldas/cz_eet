@@ -7,11 +7,13 @@
             <list string="Tržby EET" create="false"
                   decoration-danger="state == 'error'"
                   decoration-info="state == 'to_send'"
-                  decoration-muted="state == 'verified'">
+                  decoration-muted="state in ('verified', 'replaced')">
                 <field name="dat_trzby"/>
                 <field name="porad_cis"/>
-                <field name="config_id"/>
+                <field name="config_id" optional="show"/>
+                <field name="journal_id" optional="show"/>
                 <field name="pos_order_id" optional="show"/>
+                <field name="payment_id" optional="show"/>
                 <field name="celk_trzba" sum="Celkem"/>
                 <field name="urceno_cerp_zuct" sum="Celkem" optional="hide"/>
                 <field name="cerp_zuct" sum="Celkem" optional="hide"/>
@@ -21,11 +23,15 @@
                        decoration-danger="state == 'error'"
                        decoration-info="state == 'to_send'"
                        decoration-success="state == 'sent'"
-                       decoration-muted="state == 'verified'"/>
+                       decoration-muted="state in ('verified', 'replaced')"/>
                 <field name="pok" optional="show"/>
+                <field name="response_signature" optional="hide"
+                       decoration-danger="response_signature in ('invalid', 'missing')"
+                       decoration-success="response_signature == 'valid'"/>
                 <field name="attempts" optional="hide"/>
                 <field name="dat_odesl" optional="hide"/>
                 <field name="error_text" optional="show"/>
+                <field name="activity_ids" widget="list_activity" optional="hide"/>
                 <field name="company_id" groups="base.group_multi_company" optional="hide"/>
             </list>
         </field>
@@ -41,31 +47,56 @@
                             invisible="state != 'to_send'"/>
                     <button name="action_send" type="object" string="Odeslat znovu" class="btn-primary"
                             invisible="state != 'error'"
-                            confirm="Tržba bude odeslána znovu jako opakované zaslání (prvni_zaslani=false). Pokračovat?"/>
+                            confirm="Tržba bude odeslána znovu se stejnými údaji jako opakované zaslání (prvni_zaslani=false). Pokračovat?"/>
+                    <button name="action_correct" type="object" string="Opravit podle nastavení"
+                            invisible="state != 'error'"
+                            confirm="Vznikne nová tržba se stejným číslem, datem a částkou, ale s aktuálním nastavením pokladny nebo deníku (prostředí, EIČ, evidenční jednotka, označení pokladny), a hned se odešle. Tahle zůstane jako nahrazená. Pokračovat?"/>
                     <field name="state" widget="statusbar" statusbar_visible="to_send,sent"/>
                 </header>
                 <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_view_correction" type="object" class="oe_stat_button" icon="history"
+                                invisible="not correction_ids">
+                            <div class="o_stat_info">
+                                <span class="o_stat_text">Oprava</span>
+                            </div>
+                        </button>
+                    </div>
                     <div class="alert alert-danger" role="alert" invisible="state != 'error'">
                         <field name="error_text" class="d-inline-block"/>
+                        <div class="mt-1">
+                            Když je chyba v nastavení (EIČ, evidenční jednotka, označení pokladny, prostředí), oprav ho
+                            a použij <strong>Opravit podle nastavení</strong>; <strong>Odeslat znovu</strong> pošle stejné údaje.
+                        </div>
                     </div>
                     <div class="alert alert-warning" role="alert" invisible="state != 'to_send' or not error_text">
                         Poslední pokus selhal, tržba čeká na další odeslání: <field name="error_text" class="d-inline-block"/>
                     </div>
+                    <div class="alert alert-secondary" role="alert" invisible="state != 'replaced'">
+                        Tržbu nahradila oprava s aktuálním nastavením; tady zůstává původní zpráva a chyba.
+                    </div>
                     <div class="alert alert-info" role="alert" invisible="not warnings">
                         <strong>Varování správce daně:</strong>
                         <field name="warnings" class="d-inline-block"/>
+                    </div>
+                    <div class="alert alert-warning" role="alert" invisible="response_signature not in ('invalid', 'missing')">
+                        <strong>Podpis odpovědi nesouhlasí:</strong>
+                        <field name="response_signature_note" class="d-inline-block"/>
                     </div>
                     <div class="oe_title">
                         <h1><field name="porad_cis" readonly="1"/></h1>
                     </div>
                     <group>
                         <group string="Tržba">
-                            <field name="config_id"/>
-                            <field name="pos_order_id"/>
+                            <field name="config_id" invisible="not config_id"/>
+                            <field name="pos_order_id" invisible="not config_id"/>
+                            <field name="journal_id" invisible="not journal_id"/>
+                            <field name="payment_id" invisible="not journal_id"/>
                             <field name="dat_trzby"/>
                             <field name="celk_trzba"/>
                             <field name="urceno_cerp_zuct" invisible="not urceno_cerp_zuct"/>
                             <field name="cerp_zuct" invisible="not cerp_zuct"/>
+                            <field name="correction_of_id" invisible="not correction_of_id"/>
                             <field name="company_id" groups="base.group_multi_company"/>
                         </group>
                         <group string="Evidence">
@@ -80,6 +111,8 @@
                             <field name="test"/>
                             <field name="dat_prij"/>
                             <field name="response_code"/>
+                            <field name="response_signature" invisible="response_signature == 'not_checked'"/>
+                            <field name="response_signature_note" invisible="not response_signature_note"/>
                         </group>
                         <group string="Odesílání">
                             <field name="attempts"/>
@@ -97,6 +130,7 @@
                         </page>
                     </notebook>
                 </sheet>
+                <chatter/>
             </form>
         </field>
     </record>
@@ -109,11 +143,21 @@
                 <field name="porad_cis"/>
                 <field name="pok"/>
                 <field name="pos_order_id"/>
+                <field name="payment_id"/>
                 <field name="config_id"/>
+                <field name="journal_id"/>
+                <field name="correction_of_id"/>
                 <filter string="Čeká na odeslání" name="to_send" domain="[('state', '=', 'to_send')]"/>
                 <filter string="Chyba" name="error" domain="[('state', '=', 'error')]"/>
                 <filter string="Zaevidováno" name="sent" domain="[('state', '=', 'sent')]"/>
                 <filter string="Ověřovací mód" name="verified" domain="[('state', '=', 'verified')]"/>
+                <filter string="Nahrazeno opravou" name="replaced" domain="[('state', '=', 'replaced')]"/>
+                <separator/>
+                <filter string="Podpis odpovědi nesouhlasí" name="signature_problem"
+                        domain="[('response_signature', 'in', ('invalid', 'missing'))]"/>
+                <separator/>
+                <filter string="Z pokladny" name="from_pos" domain="[('config_id', '!=', False)]"/>
+                <filter string="Z účetnictví" name="from_accounting" domain="[('journal_id', '!=', False)]"/>
                 <separator/>
                 <filter string="Produkce" name="production" domain="[('environment', '=', 'production')]"/>
                 <filter string="Playground" name="playground" domain="[('environment', '=', 'playground')]"/>
@@ -121,6 +165,7 @@
                 <filter string="Datum tržby" name="filter_dat_trzby" date="dat_trzby"/>
                 <group>
                     <filter string="Pokladna" name="group_config" context="{'group_by': 'config_id'}"/>
+                    <filter string="Deník" name="group_journal" context="{'group_by': 'journal_id'}"/>
                     <filter string="Stav" name="group_state" context="{'group_by': 'state'}"/>
                     <filter string="Prostředí" name="group_environment" context="{'group_by': 'environment'}"/>
                     <filter string="Den tržby" name="group_day" context="{'group_by': 'dat_trzby:day'}"/>
@@ -136,10 +181,13 @@
         <field name="search_view_id" ref="eet_trzba_view_search"/>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">Zatím žádná evidovaná tržba</p>
-            <p>Tržby sem přibývají automaticky po zaplacení objednávky v pokladně se zapnutou evidencí tržeb.</p>
+            <p>Tržby sem přibývají automaticky po zaplacení objednávky v pokladně a po potvrzení platby
+                zákazníka na deníku se zapnutou evidencí tržeb.</p>
         </field>
     </record>
 
     <menuitem id="menu_eet_trzba" name="Evidence tržeb (EET)" parent="point_of_sale.menu_point_of_sale"
               action="action_eet_trzba" sequence="30"/>
+    <menuitem id="menu_eet_trzba_accounting" name="Evidence tržeb (EET)" parent="account.menu_finance_receivables"
+              action="action_eet_trzba" sequence="16"/>
 </odoo>

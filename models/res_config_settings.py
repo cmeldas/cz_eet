@@ -19,6 +19,9 @@ class ResConfigSettings(models.TransientModel):
     pos_eet_id_pokl = fields.Char(related="pos_config_id.eet_id_pokl", readonly=False)
     pos_eet_url = fields.Char(related="pos_config_id.eet_url")
 
+    eet_responsible_user_id = fields.Many2one(related="company_id.eet_responsible_user_id", readonly=False)
+    eet_check_response_signature = fields.Boolean(related="company_id.eet_check_response_signature", readonly=False)
+
     def action_eet_test_connection(self):
         """Uloží nastavení a pošle zkušební zprávu v ověřovacím módu."""
         self.ensure_one()

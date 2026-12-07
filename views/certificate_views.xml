@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Chatter kvůli aktivitě „Obnovit pokladní certifikát EET“ (30 dní před koncem platnosti). -->
+    <record id="certificate_certificate_view_form_cz_eet" model="ir.ui.view">
+        <field name="name">certificate.certificate.form.inherit.cz_eet</field>
+        <field name="model">certificate.certificate</field>
+        <field name="inherit_id" ref="certificate.certificate_certificate_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="after">
+                <chatter/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
