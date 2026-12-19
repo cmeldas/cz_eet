@@ -75,6 +75,11 @@ class EetTrzba(models.Model):
         help="Zamítnutá tržba, kterou tahle nahradila s opraveným nastavením.",
     )
     correction_ids = fields.One2many("eet.trzba", "correction_of_id", string="Opravy")
+    is_test = fields.Boolean(
+        string="Zkouška spojení", readonly=True, copy=False,
+        help="Zkušební zpráva 0,00 Kč z tlačítka Otestovat spojení. Je jednorázová: když se nepovede, "
+        "skončí ve stavu Chyba a sama se znovu neodesílá.",
+    )
 
     environment = fields.Selection(ENVIRONMENTS, string="Prostředí", required=True, readonly=True)
     overeni = fields.Boolean(string="Ověřovací mód", readonly=True)
@@ -266,6 +271,17 @@ class EetTrzba(models.Model):
             cron.sudo()._trigger(fields.Datetime.now() + timedelta(minutes=1))
 
     def _send_one(self):
+        self.ensure_one()
+        result = self._send_message()
+        if self.is_test and self.state == "to_send":
+            # Skutečná tržba po výpadku čeká ve frontě a cron ji doposílá (zákon: do 48 h).
+            # Zkouška spojení ne: jinak by se po nepovedeném testu posílala každých 5 minut
+            # pořád, i s vypnutou evidencí.
+            self.state = "error"
+        return result
+
+    def _send_message(self):
+        """Jeden pokus o odeslání; výsledek zapíše do záznamu."""
         self.ensure_one()
         first_attempt = not self._was_sent_before()
         uuid_zpravy = eet_soap.new_uuid()

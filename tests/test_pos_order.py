@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,7 +8,7 @@ import requests
 
 from odoo import Command
 from odoo.exceptions import UserError, ValidationError
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 from odoo.tools import SQL, BinaryBytes
 
 from odoo.addons.cz_eet.models import eet_soap
@@ -214,7 +215,7 @@ class TestEetPosOrder(TestPoSCommon):
 
             result = self.env["pos.order"].eet_send_now([order.id])
 
-        self.assertEqual(result, {order.id: {"eet_state": "sent", "eet_pok": POK}})
+        self.assertEqual(result, {order.id: {"eet_state": "sent", "eet_pok": POK, "eet_skipped": False}})
         self.assertEqual(trzba.state, "sent")
         self.assertEqual(trzba.pok, POK)
         self.assertTrue(trzba.test)
@@ -319,9 +320,30 @@ class TestEetPosOrder(TestPoSCommon):
         })
         return gift_card, program.reward_ids
 
-    def _reward_line(self, reward, amount):
+    def _free_gift_card_program(self):
+        """Program darovaných poukazů: bez produktu k prodeji, jen „platba poukazem“."""
+        if "reward_id" not in self.env["pos.order.line"]._fields:
+            self.skipTest("bez modulu pos_loyalty")
+        program = self.env["loyalty.program"].create({
+            "name": "Darované poukazy",
+            "program_type": "gift_card",
+            "applies_on": "future",
+            "trigger": "auto",
+            "pos_ok": True,
+            "eet_free": True,
+            "reward_ids": [Command.create({
+                "reward_type": "discount",
+                "discount_mode": "per_point",
+                "discount": 1,
+                "discount_applicability": "order",
+                "required_points": 1,
+            })],
+        })
+        return program.reward_ids
+
+    def _reward_line(self, reward, amount, card=None):
         """Řádek „platba poukazem“ jako z pokladny; poukaz s 500 Kč se založí předem."""
-        card = self.env["loyalty.card"].create({"program_id": reward.program_id.id, "points": 500})
+        card = card or self.env["loyalty.card"].create({"program_id": reward.program_id.id, "points": 500})
         return {
             "product": reward.discount_line_product_id,
             "quantity": 1,
@@ -372,6 +394,112 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertEqual(order.eet_trzba_ids.celk_trzba, 90.0, "40 Kč hotově + 50 Kč z poukazu")
         self.assertEqual(order.eet_trzba_ids.cerp_zuct, 50.0)
 
+    # ------------------------------------------------------------------
+    # Darované poukazy (bez úhrady): sleva, neevidují se
+    # ------------------------------------------------------------------
+
+    def test_free_voucher_covers_whole_order(self):
+        """Darovaný poukaz na celý nákup: žádná platba, nic se neeviduje a účtenka o EET mlčí."""
+        reward = self._free_gift_card_program()
+        server = FakeServer()
+        with patch(POST_TARGET, server):
+            order = self._create_paid_order(lines=[(self.product, 2), self._reward_line(reward, -90.0)], payments=[])
+            result = self.env["pos.order"].eet_send_now([order.id])
+            order.action_eet_send()
+        self.assertFalse(order.eet_trzba_ids, "ani tlačítko Odeslat EET nevytvoří tržbu 0 Kč")
+        self.assertFalse(server.requests)
+        self.assertTrue(order.eet_skipped)
+        self.assertEqual(result[order.id], {"eet_state": False, "eet_pok": False, "eet_skipped": True})
+        html = self._receipt_html(order)
+        self.assertNotIn("EET –", html)
+        self.assertNotIn("EIČ:", html)
+
+    def test_free_voucher_with_payment(self):
+        """Darovaný poukaz jako sleva: eviduje se jen to, co zákazník doplatil."""
+        reward = self._free_gift_card_program()
+        server = FakeServer(RESPONSE_POK)
+        with patch(POST_TARGET, server):
+            order = self._create_paid_order(
+                lines=[(self.product, 2), self._reward_line(reward, -50.0)], payments=[(self.cash, 40.0)]
+            )
+            self.env["pos.order"].eet_send_now([order.id])
+        trzba = order.eet_trzba_ids
+        self.assertEqual(trzba.celk_trzba, 40.0)
+        self.assertFalse(trzba.cerp_zuct)
+        self.assertFalse(order.eet_skipped)
+        payload = server.requests[0][1]
+        self.assertIn(b'celk_trzba="40.00"', payload)
+        self.assertNotIn(b"cerp_zuct", payload)
+        self.assertIn("EET – tržba zaevidována", self._receipt_html(order))
+
+    def test_free_card_in_paid_program(self):
+        """Jednotlivý darovaný poukaz v běžném programu; zaplacený poukaz vedle něj se eviduje dál."""
+        _gift_card, reward = self._gift_card_program()
+        free_card = self.env["loyalty.card"].create({
+            "program_id": reward.program_id.id, "points": 500, "eet_free": True,
+        })
+        with patch(POST_TARGET, FakeServer()):
+            order = self._create_paid_order(
+                lines=[
+                    (self.product, 4),
+                    self._reward_line(reward, -100.0, card=free_card),
+                    self._reward_line(reward, -50.0),
+                ],
+                payments=[(self.cash, 30.0)],
+            )
+        trzba = order.eet_trzba_ids
+        self.assertEqual(trzba.cerp_zuct, 50.0, "čerpání jen ze zaplaceného poukazu")
+        self.assertEqual(trzba.celk_trzba, 80.0, "30 Kč hotově + 50 Kč ze zaplaceného poukazu")
+
+    def test_sold_voucher_is_never_free(self):
+        """Poukaz s prodejkou darovaný není: označit ho nejde, a označený dřív se eviduje stejně."""
+        _gift_card, reward = self._gift_card_program()
+        program = reward.program_id
+        with patch(POST_TARGET, FakeServer()):
+            sale = self._create_paid_order()
+        card = self.env["loyalty.card"].create({"program_id": program.id, "points": 500, "eet_free": True})
+        self.assertTrue(card._eet_is_free())
+        card.source_pos_order_id = sale
+        self.assertFalse(card._eet_is_free())
+        with patch(POST_TARGET, FakeServer()):
+            order = self._create_paid_order(
+                lines=[(self.product, 2), self._reward_line(reward, -90.0, card=card)], payments=[]
+            )
+        self.assertEqual(order.eet_trzba_ids.cerp_zuct, 90.0)
+        self.assertEqual(order.eet_trzba_ids.celk_trzba, 90.0)
+
+        sold = self.env["loyalty.card"].create({
+            "program_id": program.id, "points": 500, "source_pos_order_id": sale.id,
+        })
+        with self.assertRaises(ValidationError):
+            sold.eet_free = True
+
+    def test_free_program_cannot_be_sold(self):
+        """Program darovaných poukazů nesmí mít produkt k prodeji; formulář ho při označení odebere."""
+        gift_card, reward = self._gift_card_program()
+        program = reward.program_id
+        with self.assertRaises(ValidationError):
+            program.eet_free = True
+        free_program = self._free_gift_card_program().program_id
+        with self.assertRaises(ValidationError):
+            free_program.write({"rule_ids": [Command.create({
+                "product_ids": [Command.set(gift_card.ids)],
+                "reward_point_amount": 1,
+                "reward_point_mode": "money",
+                "reward_point_split": True,
+            })]})
+
+        with Form(program) as form:
+            form.eet_free = True
+        self.assertTrue(program.eet_free)
+        self.assertFalse(program.trigger_product_ids)
+        # Prodej téhož produktu z běžného programu se pak jako nabití neeviduje jen proto, že
+        # produkt už žádnému prodávanému programu nepatří: je to obyčejná tržba.
+        with patch(POST_TARGET, FakeServer()):
+            order = self._create_paid_order(lines=[(gift_card, 1)], payments=[(self.cash, 500.0)])
+        self.assertEqual(order.eet_trzba_ids.celk_trzba, 500.0)
+        self.assertFalse(order.eet_trzba_ids.urceno_cerp_zuct)
+
     def test_build_error_is_not_a_send_attempt(self):
         """Když zprávu nejde sestavit, nic neodešlo: první skutečné odeslání má prvni_zaslani=true."""
         server = FakeServer(RESPONSE_POK)
@@ -392,7 +520,7 @@ class TestEetPosOrder(TestPoSCommon):
             order = self._create_paid_order()
             result = self.env["pos.order"].eet_send_now([order.id])
             trzba = order.eet_trzba_ids
-            self.assertEqual(result[order.id], {"eet_state": "to_send", "eet_pok": False})
+            self.assertEqual(result[order.id], {"eet_state": "to_send", "eet_pok": False, "eet_skipped": False})
             self.assertEqual(trzba.state, "to_send")
             self.assertEqual(trzba.attempts, 1)
             self.assertEqual(trzba.response_code, "-1")
@@ -447,7 +575,7 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertEqual(trzba.state, "verified")
         self.assertEqual(trzba.response_code, "0")
         self.assertFalse(trzba.pok)
-        self.assertEqual(result[order.id], {"eet_state": "verified", "eet_pok": False})
+        self.assertEqual(result[order.id], {"eet_state": "verified", "eet_pok": False, "eet_skipped": False})
         self.assertIn(b'overeni="true"', server.requests[0][1])
 
     def test_zero_amount_has_no_trzba(self):
@@ -455,13 +583,28 @@ class TestEetPosOrder(TestPoSCommon):
             order = self._create_paid_order(lines=[(self.free_product, 1)], payments=[])
         self.assertFalse(order.eet_trzba_ids)
         self.assertFalse(order.eet_state)
+        self.assertTrue(order.eet_skipped)
+        self.assertNotIn("EET –", self._receipt_html(order), "nic se neeviduje, účtenka netvrdí „offline“")
+
+    def test_skipped_flag_from_pos_is_ignored(self):
+        """Pokladna posílá zpět všechna načtená pole; počítané eet_skipped se tím nepřepíše."""
+        with patch(POST_TARGET, FakeServer(RESPONSE_POK)):
+            order = self._create_paid_order(eet_skipped=True, eet_required=False)
+            self.env["pos.order"].eet_send_now([order.id])
+        order.invalidate_recordset(["eet_skipped", "eet_required"])
+        self.assertEqual(order.eet_state, "sent")
+        self.assertFalse(order.eet_skipped)
+        self.assertTrue(order.eet_required)
 
     def test_disabled_config_has_no_trzba(self):
         self.config.eet_enabled = False
         with patch(POST_TARGET, FakeServer()):
             order = self._create_paid_order()
         self.assertFalse(order.eet_trzba_ids)
-        self.assertEqual(self.env["pos.order"].eet_send_now([order.id]), {order.id: {"eet_state": False, "eet_pok": False}})
+        self.assertEqual(
+            self.env["pos.order"].eet_send_now([order.id]),
+            {order.id: {"eet_state": False, "eet_pok": False, "eet_skipped": False}},
+        )
 
     def test_settings_snapshot_survives_config_change(self):
         """Tržba si drží prostředí a EIČ z okamžiku vzniku i po přepnutí pokladny."""
@@ -494,6 +637,54 @@ class TestEetPosOrder(TestPoSCommon):
             action = self.config.action_eet_test_connection()
         self.assertEqual(action["params"]["type"], "danger")
         self.assertIn("Neplatny podpis", action["params"]["message"])
+
+    def test_connection_test_is_not_queued(self):
+        """Nepovedená zkouška spojení nezůstane ve frontě: cron ani ruční pokus ji nerozjedou."""
+        server = FakeServer(requests.ConnectionError("Connection reset by peer"))
+        with patch(POST_TARGET, server):
+            action = self.config.action_eet_test_connection()
+            trzba = self.env["eet.trzba"].search([("config_id", "=", self.config.id), ("is_test", "=", True)])
+            self.assertEqual(len(trzba), 1)
+            self.assertEqual(action["params"]["type"], "danger")
+            self.assertIn("Spojení se nezdařilo", action["params"]["message"])
+            self.assertEqual(trzba.state, "error")
+
+            self.env["eet.trzba"]._cron_send_pending()
+            self.assertEqual(len(server.requests), 1, "cron zkoušku neopakuje")
+
+            server.responses.append(requests.ConnectionError("offline"))
+            trzba.action_send()
+            self.assertEqual(trzba.state, "error", "ani po ručním Odeslat znovu nečeká ve frontě")
+            self.assertEqual(len(server.requests), 2)
+
+        with patch(POST_TARGET, FakeServer(RESPONSE_TEMPORARY)):
+            self.config.action_eet_test_connection()
+        last = self.env["eet.trzba"].search([("is_test", "=", True)], order="id desc", limit=1)
+        self.assertEqual(last.state, "error", "dočasná chyba serveru zkoušku taky ukončí")
+        self.assertEqual(last.response_code, "-1")
+
+    def test_migration_marks_stuck_connection_tests(self):
+        """Migrace 20.0.1.3.0: starší zkoušky dostanou is_test a přestanou čekat, tržby ne."""
+        with patch(POST_TARGET, FakeServer(requests.ConnectionError("offline"))):
+            order = self._create_paid_order()
+            self.env["pos.order"].eet_send_now([order.id])
+        real = order.eet_trzba_ids
+        values = {**self.config._eet_trzba_values(), "overeni": True, "dat_trzby": "2026-11-01 11:24:55", "celk_trzba": 0.0}
+        stuck = self.env["eet.trzba"].create({**values, "porad_cis": "TEST-20261101-112455"})
+        verified = self.env["eet.trzba"].create({**values, "porad_cis": "TEST-20261101-112205", "state": "verified"})
+        self.assertEqual((real.state, stuck.state), ("to_send", "to_send"))
+        self.env.flush_all()
+
+        script = Path(eet_soap.__file__).resolve().parents[1] / "migrations" / "20.0.1.3.0" / "post-migrate.py"
+        spec = importlib.util.spec_from_file_location("cz_eet_post_migrate_20_0_1_3_0", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, "20.0.1.2.0")
+        (real | stuck | verified).invalidate_recordset()
+
+        self.assertEqual((stuck.is_test, stuck.state), (True, "error"))
+        self.assertEqual((verified.is_test, verified.state), (True, "verified"))
+        self.assertEqual((real.is_test, real.state), (False, "to_send"), "skutečná tržba čeká dál")
 
     # ------------------------------------------------------------------
     # Účtenka: Odoo 20 ji vykresluje ze serverové šablony point_of_sale.pos_order_receipt

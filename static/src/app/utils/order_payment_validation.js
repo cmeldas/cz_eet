@@ -31,6 +31,11 @@ patch(OrderPaymentValidation.prototype, {
         if (data) {
             order.eet_state = data.eet_state || false;
             order.eet_pok = data.eet_pok || false;
+            order.eet_skipped = Boolean(data.eet_skipped);
+        }
+        if (data?.eet_skipped) {
+            // Nic k evidenci (zboží zdarma, darovaný poukaz, celé na účet): žádné varování.
+            return;
         }
         if (!data?.eet_pok && data?.eet_state !== "verified") {
             this.pos.notification.add(

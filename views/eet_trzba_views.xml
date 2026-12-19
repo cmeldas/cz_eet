@@ -19,6 +19,7 @@
                 <field name="cerp_zuct" sum="Celkem" optional="hide"/>
                 <field name="environment" optional="show"/>
                 <field name="overeni" optional="hide"/>
+                <field name="is_test" optional="hide"/>
                 <field name="state" widget="badge"
                        decoration-danger="state == 'error'"
                        decoration-info="state == 'to_send'"
@@ -102,6 +103,7 @@
                         <group string="Evidence">
                             <field name="environment"/>
                             <field name="overeni"/>
+                            <field name="is_test" invisible="not is_test"/>
                             <field name="eic_popl"/>
                             <field name="id_jednotky"/>
                             <field name="id_pokl"/>
@@ -158,6 +160,9 @@
                 <separator/>
                 <filter string="Z pokladny" name="from_pos" domain="[('config_id', '!=', False)]"/>
                 <filter string="Z účetnictví" name="from_accounting" domain="[('journal_id', '!=', False)]"/>
+                <separator/>
+                <filter string="Zkoušky spojení" name="is_test" domain="[('is_test', '=', True)]"/>
+                <filter string="Bez zkoušek spojení" name="not_test" domain="[('is_test', '=', False)]"/>
                 <separator/>
                 <filter string="Produkce" name="production" domain="[('environment', '=', 'production')]"/>
                 <filter string="Playground" name="playground" domain="[('environment', '=', 'playground')]"/>

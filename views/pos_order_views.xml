@@ -7,8 +7,9 @@
         <field name="arch" type="xml">
             <xpath expr="//header" position="inside">
                 <field name="eet_required" invisible="1"/>
+                <field name="eet_skipped" invisible="1"/>
                 <button name="action_eet_send" type="object" string="Odeslat EET" class="btn-secondary"
-                        invisible="not eet_required or eet_state in ('sent', 'verified') or state not in ('paid', 'done', 'invoiced')"/>
+                        invisible="not eet_required or eet_skipped or eet_state in ('sent', 'verified') or state not in ('paid', 'done', 'invoiced')"/>
             </xpath>
             <xpath expr="//div[@name='button_box']" position="inside">
                 <button name="action_eet_view_trzby" type="object" class="oe_stat_button" icon="account_balance"
@@ -27,6 +28,10 @@
                     <div class="alert alert-warning" role="alert" invisible="eet_state != 'to_send'">
                         Tržba čeká na odeslání (pokladna byla offline nebo server EET neodpověděl). Odešle ji cron,
                         nebo ji pošli ručně tlačítkem „Odeslat EET“.
+                    </div>
+                    <div class="alert alert-secondary" role="alert" invisible="not eet_skipped">
+                        Z téhle objednávky se nic neeviduje: nepřišly žádné peníze ani čerpání zaplaceného poukazu
+                        (zboží zdarma, darovaný poukaz, celé na účet zákazníka).
                     </div>
                     <group>
                         <field name="eet_state" widget="badge"

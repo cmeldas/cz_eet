@@ -36,7 +36,8 @@ s příklady** v1.0 (5. 10. 2026), přístupové a provozní informace k playgro
 - **Storno / vratka** = tržba se zápornou částkou (nová zpráva, nepáruje se na původní).
 - **Ověřovací mód** (`overeni="true"`): server zprávu jen zvaliduje (kód `0`), nic neeviduje,
   záznam má stav *Ověřeno*. Tlačítko *Otestovat spojení* v nastavení pošle zkušební tržbu
-  0,00 Kč v ověřovacím módu a ukáže výsledek včetně varování správce daně.
+  0,00 Kč v ověřovacím módu a ukáže výsledek včetně varování správce daně. Zkouška je jednorázová
+  (`is_test`): když server neodpoví, skončí ve stavu *Chyba* a cron ji znovu neposílá.
 - Účtenka: „EET – tržba zaevidována, POK: …“ / „ověřovací mód“ / „režim offline“,
   EIČ, označení pokladny a jednotky; na playgroundu nebo v ověřovacím módu navíc
   **TESTOVACÍ REŽIM – POK NENÍ PLATNÝ**.
@@ -113,9 +114,9 @@ v chybě a neodejde.
 | `id_pokl` | `pos.config.eet_id_pokl` (výchozí název pokladny bez diakritiky, max. 20 znaků) |
 | `porad_cis` | `pos.order.pos_reference` (číslo účtenky, např. `261-1-000005`), max. 25 znaků |
 | `dat_trzby` | `pos.order.date_order` (pokladna ho nastaví v okamžiku zaplacení) převedené do `Europe/Prague` s offsetem (`+01:00`/`+02:00`) |
-| `celk_trzba` | součet plateb objednávky bez metody „zaplatit později“ + placeno poukazem, 2 desetinná místa |
+| `celk_trzba` | součet plateb objednávky bez metody „zaplatit později“ + placeno zaplaceným poukazem, 2 desetinná místa |
 | `urceno_cerp_zuct` | prodej dárkového poukazu / dobití e-peněženky (jen když v objednávce je) |
-| `cerp_zuct` | placeno dárkovým poukazem / z e-peněženky (jen když v objednávce je) |
+| `cerp_zuct` | placeno zaplaceným dárkovým poukazem / z e-peněženky (jen když v objednávce je; darované ne) |
 | `overeni` | jen když je zapnutý ověřovací mód |
 
 Zpráva bez položek, DPH, BKP a PKP – EET 2.0 je chce takto minimální. Nepovinné atributy
@@ -145,6 +146,36 @@ Odoo je vede jako kredit v korunách na cokoli z obchodu, tedy prostředek pro p
 - Poukaz na konkrétní zboží nebo službu („poukaz na jízdu na koni“) není hodnotový: prodává se jako
   běžné zboží, a jeho uplatnění se neeviduje. V Odoo ho proto nezakládat jako *Dárkový poukaz*.
 - Vrácení zboží placeného poukazem modul zatím neřeší zvlášť (eviduje se součet vrácených peněz).
+
+Prodaný poukaz je tedy v evidenci **dvakrát** (prodej a uplatnění) a je to tak správně: položky
+`urceno_cerp_zuct` a `cerp_zuct` správci daně říkají, že jde o tentýž příjem („duplicitní zaevidování
+téhož příjmu“, důvodová zpráva k § 17). Daň se z evidence nepočítá, příjem je jen jednou, při prodeji.
+
+**Darované poukazy** (tombola, dárek, kompenzace) nikdo nezaplatil, takže jejich uplatnění není
+čerpáním žádné platby. Je to sleva a ta evidovanou tržbou není: eviduje se jen to, co zákazník
+doplatí, a když poukaz pokryje celý nákup, neeviduje se nic. Opora: zákon 180/2026 Sb. § 4 (evidovanou
+tržbou je platba, resp. čerpání platby, která zakládá rozhodný příjem) a metodika GFŘ k původnímu
+zákonu, jehož § 4 nový zákon podle důvodové zprávy přebírá beze změny: „Sleva, bez ohledu na to,
+v jaké formě je zákazníkům poskytnuta (např. ve formě poukázky na konkrétní částku…), není evidovanou
+tržbou.“ Nová metodika FS 1.0 darované poukazy výslovně neřeší, je to tedy výklad.
+
+Odoo samo nepozná, jestli poukaz někdo zaplatil, proto se darované označují:
+
+- **Program** (Pokladna → Produkty → Dárkové poukazy a e-peněženky) má zaškrtávátko *Darované poukazy
+  (bez úhrady)*. Takový program nesmí mít produkt k prodeji (formulář ho při zaškrtnutí odebere, jinak
+  uložení odmítne), takže ho pokladna neprodá a u běžného prodeje poukazu se neptá na program.
+  Poukazy se v něm zakládají tlačítkem *Generovat dárkové poukazy* nebo průvodcem štítků
+  (`loyalty_gift_card_label`, vybrat tenhle program).
+- **Jednotlivý poukaz** v běžném programu má zaškrtávátko *Darovaný poukaz (bez úhrady)*, třeba pro
+  poukazy rozdané dřív, než program vznikl. Změna se zapisuje do historie poukazu.
+- Poukaz **s prodejkou** darovaný není nikdy: označit ho nejde, a kdyby byl označený dřív, než se
+  prodal, čerpání se eviduje stejně. Chyba tedy nikdy nevede k tomu, že by zaplacený poukaz z evidence
+  vypadl.
+
+Objednávka, ze které se nic neeviduje (darovaný poukaz na celý nákup, zboží zdarma, celé na účet
+zákazníka), má příznak `eet_skipped`: pokladna nehlásí „offline režim“, účtenka o evidenci nepíše
+nic a tlačítko *Odeslat EET* se neukáže. Při uplatnění darovaného poukazu se pokladna sama zeptá
+„Nezaplacený dárkový poukaz… opravdu uplatnit?“, to je standardní dotaz Odoo u poukazu bez prodejky.
 
 Podpis: WS-Security, podepsán právě `soap:Body` (`wsu:Id`), Exclusive C14N s
 `InclusiveNamespaces` jako ve vzorech FS, SHA-256, RSA-SHA256, certifikát
@@ -210,8 +241,8 @@ napsaný tenhle odstavec. Navíc má `GET /request/not-finished` (nedokončené 
 `https://ca.caeet.gov.cz/api` (produkce), `ca.zkus…` (zkušební) a `ca.test…` (testovací).
 
 Adresy služby: playground `https://pg.trzbyeet.gov.cz/eet/services/EETServiceSOAP/v4`,
-produkce `https://trzbyeet.gov.cz/eet/services/EETServiceSOAP/v4` (přechodný režim od
-1. 11. 2026, ostré tržby od 1. 1. 2027; údržba zpravidla čtvrtek 20:00–6:00). Produkční jméno
+produkce `https://trzbyeet.gov.cz/eet/services/EETServiceSOAP/v4` (zkušební provoz od
+18. 12. 2026, ostré tržby od 1. 1. 2027; údržba zpravidla čtvrtek 20:00–6:00). Produkční jméno
 1. 11. 2026 ještě neresolvovalo; 7. 12. 2026 vrací dvě adresy IPv4 a dvě IPv6. Když služba
 neodpovídá, pokladna s Produkcí drží tržby ve frontě, na účtenku tiskne „režim offline“ a cron je
 odešle, až služba poběží.
@@ -228,8 +259,8 @@ certifikátu.
 
 | Pokladna | Prostředí | Jednotka (druh v DIS+) | `id_pokl` |
 |---|---|---|---|
-| Obchůdek | Produkce (do 31. 12. 2026 ověřovací mód) | provozovna Samoty (`S` – pevná provozovna) | `Obchudek` |
-| Trhy | Produkce; při vývoji Playground | druhá jednotka (`M` – mobilní provozovna) | `Trhy` |
+| Obchůdek | Produkce (ostře od 19. 12. 2026) | provozovna Samoty (`S` – pevná provozovna) | `Obchudek` |
+| Trhy | Produkce (ostře od 19. 12. 2026); při vývoji Playground | druhá jednotka (`M` – mobilní provozovna) | `Trhy` |
 | deník hotovosti (faktury placené hotově) | Produkce | provozovna Samoty, nebo kde se platba přijímá | vlastní, např. `FAKTURY` |
 
 Druh jednotky podle číselníku FS (dokument *Import evidenčních jednotek – struktura CSV*,
@@ -237,8 +268,16 @@ Druh jednotky podle číselníku FS (dokument *Import evidenčních jednotek –
 `I` web nebo aplikace, `D` dopravní prostředek, `P` poplatník. Do datové zprávy se druh neposílá,
 jen číslo jednotky.
 
-Doporučený postup: září–říjen 2026 obě pokladny proti playgroundu, od 1. 11. 2026 produkce
-v ověřovacím módu s ostrým certifikátem, od 1. 1. 2027 ověřovací mód vypnout.
+Doporučený postup: září–říjen 2026 obě pokladny proti playgroundu, pak produkce: nejdřív
+*Otestovat spojení* a pár prodejů v ověřovacím módu (ověří certifikát, EIČ a číslo jednotky), potom
+ověřovací mód vypnout. Ostrý server do 17. 12. 2026 neodpovídal; FS ho otevřela **18. 12. 2026
+pro zkušební provoz** a tržby z roku 2026 podle ní nebere v úvahu (aktualita „EET 2.0 je ve
+zkušebním provozu“). Leden 2027 je pilotní režim bez sankcí.
+
+Stav 19. 12. 2026: obě pokladny v produkci bez ověřovacího módu. Obchůdek: zkouška spojení
+a 5 prodejů v ověřovacím módu, pak první ostré tržby s POK, všechny napoprvé a s platným podpisem
+odpovědi (hotovost i QR, celková tržba = přijatá částka se zaokrouhlením). Trhy: zkouška spojení
+prošla, prodej zatím žádný. Deníky (faktury placené hotově) mají evidenci vypnutou.
 
 Časový limit odpovědi serveru je 5 s (`ir.config_parameter` `cz_eet.timeout`, minimálně 2 s –
 zákon chce čekat alespoň 2 s).
@@ -357,12 +396,54 @@ pokladny nepůjde uložit, dokud se certifikát nebo prostředí neopraví. Po n
 v nastavení pokladny *Odpovědnou osobu* (jinak administrátor) a případně zapnout *Kontrolovat
 podpis odpovědi*; deník pro faktury placené hotově nastavit na záložce EET.
 
+## 20.0.1.3.0 (14. 12. 2026)
+
+Revize poukazů proti zákonu 180/2026 Sb., důvodové zprávě a metodice FS 1.0, a chyba z produkce:
+
+- **Darované poukazy se neevidují** (viz *Co se posílá*): příznak *bez úhrady* na programu
+  (`loyalty.program.eet_free`) a na jednotlivém poukazu (`loyalty.card.eet_free`), program darovaných
+  poukazů nesmí mít produkt k prodeji, poukaz s prodejkou se eviduje vždy. Do té doby se uplatnění
+  každého poukazu hlásilo jako čerpání, i když ho nikdo nezaplatil (na produkci poukazy do tomboly
+  a pro „Skupinku zpívání“, založené průvodcem štítků bez prodeje).
+- **Objednávka bez evidované tržby** (`pos.order.eet_skipped`, počítané pole): pokladna pro ni
+  nehlásí offline režim, účtenka o EET mlčí, *Odeslat EET* už nevytvoří tržbu 0,00 Kč. Týká se
+  i zboží zdarma a nákupu celého na účet zákazníka, kde to dřív tvrdilo „režim offline“.
+- **Zkouška spojení nezůstává ve frontě**: po síťové chybě nebo dočasné chybě serveru skončí ve
+  stavu *Chyba* (pole `is_test`, filtr *Zkoušky spojení*). Dřív zůstala *Čeká na odeslání* a cron
+  ji zkoušel každých 5 minut pořád, i s vypnutou evidencí: na produkci tři zprávy z 1. 11. 2026,
+  přes 12 000 pokusů každá, protože ostrý server FS do 1. 1. 2027 neběží (potvrdila podpora FS).
+  `migrations/20.0.1.3.0/post-migrate.py` starší zkoušky označí a ty čekající ukončí.
+- Nová závislost **`loyalty`** (kvůli polím na programu a poukazu); `pos_loyalty` zůstává volitelné.
+
+Ověřeno 14. 12. 2026: čistá instalace s `pos_loyalty` 0 chyb ze 77 testů, aktualizace z 20.0.1.2.0
+v `eet20_test` a v `eet20_upg` se třemi zaseklými zkouškami jako na produkci (skončily v *Chybě*,
+skutečná tržba čeká dál). Instalace do kopie produkční databáze vedle `loyalty_gift_card_label`
+a `loyalty_gift_card_nasamotach` bez chyb. V headless Edge nad touto kopií: pokladna načtená bez
+chyb v konzoli, účtenka ve všech variantách (POK, offline, ověřovací mód, bez tržby, EET vypnuté)
+a celý prodej zaplacený darovaným poukazem: bez tržby, bez varování, účtenka bez bloku EET.
+Formuláře programu (běžného i darovaných poukazů) a poukazu otevřené tamtéž v čisté databázi: zaškrtávátka i vysvětlivky jsou vidět, bez chyb.
+
+Nasazení: `-u cz_eet` (nová pole, migrace), nejlépe spolu s `loyalty_gift_card_label` 20.0.1.1.0
+(`-u cz_eet,loyalty_gift_card_label`). Potom u už rozdaných poukazů v běžném programu zaškrtnout
+*Darovaný poukaz (bez úhrady)*. Nové darované dávky se označí v průvodci Nové štítky zaškrtávátkem
+*Darované (bez úhrady)*, takže zvláštní program darovaných poukazů není potřeba (zůstává jen jako
+možnost: s ním Odoo založí další produkt pro uplatnění, pojmenovaný podle odměny).
+
+Na produkci od 19. 12. 2026 (spolu s `loyalty_gift_card_label` 20.0.1.1.0). Zaseklé zkoušky
+z 1. 11. už v databázi nebyly, migrace neměla co označit.
+
 ## TODO
 
 - **Automatická obnova pokladního certifikátu** přes API CA EET (`caeetapi_jwt.yml`, viz
   Certifikáty): renew → status → claim-download → ack-download, JWT podepsaný stávajícím
   certifikátem. Do té doby ruční výměna jednou za rok, 30 dní předem upozorní aktivita.
-- Vrácení zboží placeného poukazem se neřeší zvlášť (eviduje se součet vrácených peněz).
+- Vrácení zboží placeného poukazem se neřeší zvlášť (eviduje se součet vrácených peněz). Vrácení
+  na e-peněženku odejde jako jedna zpráva s tržbou 0 Kč a nabitím; metodika (kap. 14, příklad 3)
+  ukazuje storno čerpání, nebo dvě zprávy.
+- Účtenka objednávky zaplacené **před zapnutím evidence** při opakovaném tisku tvrdí „režim offline“
+  (objednávka nemá tržbu, a přitom má co evidovat).
+- Poukaz prodaný „na účet zákazníka“ by odešel s nabitím bez přijatých peněz; metoda *Zákaznický
+  účet* dnes není na žádné pokladně.
 
 ## Licence
 

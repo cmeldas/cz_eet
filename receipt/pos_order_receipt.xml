@@ -8,10 +8,13 @@
              vykresluje backend (Stáhnout účtenku, e-mail) i pokladna – ta si ji při startu
              načte a výrazy převede z Pythonu do JS (convert_python_template.js). Proto jen
              podmnožina syntaxe: slovníky order/config, .get('x') s jedním argumentem,
-             and/or/not, porovnání; žádná volání metod. -->
+             and/or/not, porovnání; žádná volání metod.
+
+             Objednávka, ze které se nic neeviduje (eet_skipped: zboží zdarma, darovaný poukaz,
+             celé na účet zákazníka), o evidenci nepíše nic; jinak by tvrdila „režim offline“. -->
         <template id="pos_order_receipt" inherit_id="point_of_sale.pos_order_receipt">
             <div name="before-footer" position="before">
-                <div t-if="config.get('eet_enabled')" name="cz_eet" class="w-100 text-center text-small pt-3">
+                <div t-if="config.get('eet_enabled') and not order.get('eet_skipped')" name="cz_eet" class="w-100 text-center text-small pt-3">
                     <t t-if="order.get('eet_pok')">
                         <div class="text-bold">EET – tržba zaevidována</div>
                         <div class="text-break">POK: <t t-out="order['eet_pok']"/></div>

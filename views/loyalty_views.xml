@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Program dárkových poukazů nebo e-peněženky: „Darované poukazy (bez úhrady)“.
+         Dědí základní formulář, takže se pole objeví i ve formuláři Dárkové poukazy a e-peněženky
+         (ten je jeho primární kopií). -->
+    <record id="loyalty_program_view_form_cz_eet" model="ir.ui.view">
+        <field name="name">loyalty.program.form.inherit.cz_eet</field>
+        <field name="model">loyalty.program</field>
+        <field name="inherit_id" ref="loyalty.loyalty_program_view_form"/>
+        <field name="arch" type="xml">
+            <div id="trigger_products" position="after">
+                <field name="eet_free" invisible="program_type not in ('gift_card', 'ewallet')"/>
+                <div class="text-muted" colspan="2" invisible="not eet_free or program_type not in ('gift_card', 'ewallet')">
+                    Poukazy z tohoto programu se rozdávají zdarma. Jejich uplatnění je sleva: v evidenci tržeb
+                    (EET) je jen to, co zákazník doplatí. Program nemá produkt k prodeji, poukazy se zakládají
+                    tlačítkem nahoře nebo průvodcem štítků.
+                </div>
+            </div>
+        </field>
+    </record>
+
+    <record id="loyalty_card_view_form_cz_eet" model="ir.ui.view">
+        <field name="name">loyalty.card.form.inherit.cz_eet</field>
+        <field name="model">loyalty.card</field>
+        <field name="inherit_id" ref="loyalty.loyalty_card_view_form"/>
+        <field name="arch" type="xml">
+            <field name="partner_id" position="after">
+                <field name="eet_program_free" invisible="1"/>
+                <field name="eet_free" invisible="program_type not in ('gift_card', 'ewallet') or eet_program_free"/>
+                <div class="text-muted" colspan="2"
+                     invisible="program_type not in ('gift_card', 'ewallet') or not (eet_free or eet_program_free)">
+                    Darovaný poukaz: uplatnění je sleva, v evidenci tržeb (EET) je jen to, co zákazník doplatí.
+                </div>
+            </field>
+        </field>
+    </record>
+
+    <record id="loyalty_card_view_search_cz_eet" model="ir.ui.view">
+        <field name="name">loyalty.card.search.inherit.cz_eet</field>
+        <field name="model">loyalty.card</field>
+        <field name="inherit_id" ref="loyalty.loyalty_card_view_search"/>
+        <field name="arch" type="xml">
+            <field name="program_id" position="after">
+                <filter string="Darované (bez úhrady)" name="eet_free"
+                        domain="['|', ('eet_free', '=', True), ('program_id.eet_free', '=', True)]"/>
+            </field>
+        </field>
+    </record>
+</odoo>

@@ -177,8 +177,9 @@ class EetSettingsMixin(models.AbstractModel):
     def action_eet_test_connection(self):
         """Pošle zkušební tržbu 0,00 Kč v ověřovacím módu a ukáže výsledek.
 
-        Nic se neeviduje ani na produkci (overeni=true). Záznam zůstane ve frontě
-        jako protokol se stavem „Ověřeno“ nebo „Chyba“.
+        Nic se neeviduje ani na produkci (overeni=true). Záznam zůstane v seznamu tržeb
+        jako protokol se stavem „Ověřeno“ nebo „Chyba“; nepovedená zkouška se sama neopakuje
+        (``is_test``), ani když server jen neodpověděl.
         """
         self.ensure_one()
         if not self.eet_certificate_id:
@@ -186,6 +187,7 @@ class EetSettingsMixin(models.AbstractModel):
         now = fields.Datetime.now()
         trzba = self.env["eet.trzba"].create({
             **self._eet_trzba_values(),
+            "is_test": True,
             "overeni": True,
             "porad_cis": eet_soap.sanitize_identifier("TEST-" + now.strftime("%Y%m%d-%H%M%S"), 25),
             "dat_trzby": now,

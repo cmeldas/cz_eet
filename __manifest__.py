@@ -24,7 +24,8 @@ kód (POK). POK, EIČ a označení pokladny se tisknou na účtenku a doklad o p
   s aktuálním nastavením.
 * Storno/refundace se eviduje jako tržba se zápornou částkou.
 * Dárkové poukazy a e-peněženka (pos_loyalty): prodej jako ``urceno_cerp_zuct``,
-  placení poukazem jako ``cerp_zuct``, obojí i v celkové částce tržby.
+  placení poukazem jako ``cerp_zuct``, obojí i v celkové částce tržby. Darované
+  poukazy (program nebo poukaz označený „bez úhrady“) jsou sleva a neevidují se.
 * Certifikát pro jiné prostředí, než je nastavené, nejde použít; neutralizovaná kopie
   databáze evidenci vypne a do produkce posílá jen v ověřovacím módu.
 * Upozornění odpovědné osobě (aktivity): certifikát končí do 30 dní, tržby v chybě
@@ -33,12 +34,13 @@ kód (POK). POK, EIČ a označení pokladny se tisknou na účtenku a doklad o p
   ``point_of_sale.pos_order_receipt`` (v Odoo 20 ji vykresluje pokladna i backend).
 * Součástí je testovací certifikát Finanční správy pro playground (EIČ CZ8551015704).
 """,
-    "version": "20.0.1.2.0",
+    "version": "20.0.1.3.0",
     "category": "Sales/Point of Sale",
     "author": "Matouš Čmelík",
     "website": "https://github.com/cmeldas/cz_eet",
     "license": "LGPL-3",
-    "depends": ["point_of_sale", "account", "certificate", "mail"],
+    # loyalty kvůli označení darovaných poukazů; pos_loyalty (poukazy v pokladně) zůstává volitelné
+    "depends": ["point_of_sale", "account", "certificate", "mail", "loyalty"],
     "external_dependencies": {"python": ["lxml", "cryptography", "requests"]},
     "data": [
         "security/ir.access.csv",
@@ -50,6 +52,7 @@ kód (POK). POK, EIČ a označení pokladny se tisknou na účtenku a doklad o p
         "views/account_journal_views.xml",
         "views/account_payment_views.xml",
         "views/certificate_views.xml",
+        "views/loyalty_views.xml",
         "views/res_config_settings_views.xml",
         "views/report_payment_receipt.xml",
         "receipt/pos_order_receipt.xml",
