@@ -3,8 +3,7 @@
 
 Do 20.0.1.2.0 zůstala zkušební zpráva z tlačítka Otestovat spojení po síťové chybě ve stavu
 „Čeká na odeslání“ a cron ji zkoušel každých 5 minut pořád dál, i s vypnutou evidencí
-(na produkci tři zprávy z 1. 11. 2026, přes 12 000 pokusů každá: ostrý server FS do
-1. 1. 2027 neběžel).
+(třeba dokud ostrý server FS neběžel).
 
 Zkoušky nově značí pole ``is_test``. Tady se označí ty starší (poznají se podle čísla
 ``TEST-…``, nulové částky, ověřovacího módu a toho, že nepatří k objednávce ani platbě)

@@ -91,7 +91,7 @@ class TestEetPosOrder(TestPoSCommon):
             "content": BinaryBytes(PLAYGROUND_P12.read_bytes()),
             "pkcs12_password": "aaaa1111",
         })
-        # Hotovost se zaokrouhluje na celé koruny, karta ne (jako v obchůdku na statku).
+        # Hotovost se zaokrouhluje na celé koruny, karta ne.
         rounding = cls.env["account.cash.rounding"].create({
             "name": "Celé koruny",
             "rounding": 1.0,
@@ -110,7 +110,7 @@ class TestEetPosOrder(TestPoSCommon):
             "rounding_method": rounding.id,
             "only_round_cash_method": True,
         })
-        cls.product = cls.create_product("Zmrzlina kopeček", cls.categ_basic, 45.0)
+        cls.product = cls.create_product("Káva", cls.categ_basic, 45.0)
         cls.free_product = cls.create_product("Ochutnávka", cls.categ_basic, 0.0)
         cls.fruit = cls.create_product("Ovoce", cls.categ_basic, 40.80)
 
@@ -187,8 +187,8 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertIn("nevydala", self.config.eet_certificate_warning)
 
     def test_id_pokl_default_from_name(self):
-        config = self.env["pos.config"].create({"name": "Obchůdek – okénko"})
-        self.assertEqual(config.eet_id_pokl, "Obchudek okenko")
+        config = self.env["pos.config"].create({"name": "Květiny – okénko"})
+        self.assertEqual(config.eet_id_pokl, "Kvetiny okenko")
 
     def test_constraints(self):
         with self.assertRaises(ValidationError):
@@ -286,8 +286,8 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertEqual(first.eet_trzba_ids.porad_cis, first.pos_reference)
         self.assertEqual(last.eet_trzba_ids.porad_cis, last.pos_reference)
         self.assertNotEqual(first.pos_reference, last.pos_reference)
-        last.pos_reference = "Obchůdek/2027/" + "1" * 20
-        self.assertEqual(last._eet_porad_cis(), "Obchudek/2027/11111111111")
+        last.pos_reference = "Květiny/2027/" + "1" * 20
+        self.assertEqual(last._eet_porad_cis(), "Kvetiny/2027/111111111111")
         self.assertTrue(eet_soap.RE_PORAD_CIS.match(last._eet_porad_cis()))
 
     # ------------------------------------------------------------------
