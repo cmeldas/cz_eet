@@ -46,8 +46,8 @@ class PosConfig(models.Model):
     )
     eet_id_jednotky = fields.Integer(
         string="Evidenční jednotka",
-        help="Číslo evidenční jednotky přidělené v DIS+ (1–999 999 999). Prodej mimo areál "
-        "(trhy) má vlastní jednotku „činnost mimo provozovnu“.",
+        help="Číslo evidenční jednotky přidělené v DIS+ (1–999 999 999). Prodej mimo provozovnu "
+        "(trhy, akce) má vlastní jednotku „činnost mimo provozovnu“.",
     )
     eet_id_pokl = fields.Char(
         string="Označení pokladny",

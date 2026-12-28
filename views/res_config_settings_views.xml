@@ -50,7 +50,7 @@
                             </div>
                             <div class="row">
                                 <label for="pos_eet_id_pokl" class="col-lg-4 o_light_label"/>
-                                <field name="pos_eet_id_pokl" placeholder="OBCHUDEK-1"/>
+                                <field name="pos_eet_id_pokl" placeholder="POKLADNA-1"/>
                             </div>
                         </div>
                         <div class="mt8">

@@ -1,5 +1,13 @@
 # EET 2.0 pro pokladnu (`cz_eet`)
 
+> [!WARNING]
+> **Větev `19.0` (Odoo 19) se neudržuje.** Vývoj běží jen pro **Odoo 20** na větvi
+> [`20.0`](https://github.com/cmeldas/cz_eet/tree/20.0). Tahle větev zůstala na první verzi
+> 19.0.1.0.0 a novinky ani opravy se do ní nepřenášejí. Chybí tu mimo jiné evidence dárkových
+> poukazů a e-peněženky (nákup zaplacený celý poukazem se neeviduje), evidence plateb
+> v účetnictví, kontrola prostředí certifikátu, upozornění a ochrana před odesíláním z kopie
+> databáze. Popis níže odpovídá stavu ze září 2026.
+
 Odoo 19 modul pro **elektronickou evidenci tržeb 2.0** (zákon o evidenci tržeb ve znění
 účinném od 1. 1. 2027, rozhraní Finanční správy **v4.1**). Po zaplacení objednávky
 v pokladně sestaví datovou zprávu `<Trzba>`, podepíše ji pokladním certifikátem a odešle
@@ -82,15 +90,15 @@ Adresy služby: playground `https://pg.trzbyeet.gov.cz/eet/services/EETServiceSO
 produkce `https://trzbyeet.gov.cz/eet/services/EETServiceSOAP/v4` (přechodný režim od
 1. 11. 2026, ostré tržby od 1. 1. 2027; údržba čtvrtek 20:00–6:00).
 
-## Nastavení pro Ranč Na Samotách
+## Příklad nastavení
 
 | Pokladna | Prostředí | Jednotka | `id_pokl` |
 |---|---|---|---|
-| Obchůdek | Produkce (do 31. 12. 2026 ověřovací mód) | provozovna Samoty (číslo z DIS+) | `Obchudek` |
-| Trhy | Produkce; při vývoji Playground | „činnost mimo provozovnu“ (druhá jednotka z DIS+) | `Trhy` |
+| v prodejně | Produkce | provozovna (číslo z DIS+) | `PRODEJNA-1` |
+| na trzích a akcích | Produkce | „činnost mimo provozovnu“ (druhá jednotka z DIS+) | `STANEK-1` |
 
-Doporučený postup: září–říjen 2026 obě pokladny proti playgroundu, od 1. 11. 2026 produkce
-v ověřovacím módu s ostrým certifikátem, od 1. 1. 2027 ověřovací mód vypnout.
+Doporučený postup: pokladnu nejdřív vyzkoušet proti playgroundu s testovacím certifikátem, pak
+přepnout na produkci s ostrým certifikátem v ověřovacím módu a nakonec ověřovací mód vypnout.
 
 Časový limit odpovědi serveru je 5 s (`ir.config_parameter` `cz_eet.timeout`, minimálně 2 s –
 zákon chce čekat alespoň 2 s).

@@ -82,7 +82,7 @@ class TestEetPosOrder(TestPoSCommon):
             "eet_id_jednotky": 21,
             "eet_id_pokl": "TEST-1",
         })
-        cls.product = cls.create_product("Zmrzlina kopeček", cls.categ_basic, 45.0)
+        cls.product = cls.create_product("Káva", cls.categ_basic, 45.0)
         cls.free_product = cls.create_product("Ochutnávka", cls.categ_basic, 0.0)
 
     def setUp(self):
@@ -105,8 +105,8 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertEqual(self.config.eet_url, eet_soap.URL_PLAYGROUND)
 
     def test_id_pokl_default_from_name(self):
-        config = self.env["pos.config"].create({"name": "Obchůdek – okénko"})
-        self.assertEqual(config.eet_id_pokl, "Obchudek okenko")
+        config = self.env["pos.config"].create({"name": "Květiny – okénko"})
+        self.assertEqual(config.eet_id_pokl, "Kvetiny okenko")
 
     def test_constraints(self):
         with self.assertRaises(ValidationError):

@@ -6,6 +6,8 @@
 EET 2.0 pro pokladnu (CZ)
 =========================
 
+**Verze pro Odoo 19 se neudržuje**, vývoj běží jen pro Odoo 20 (větev 20.0).
+
 Evidence tržeb podle zákona o evidenci tržeb ve znění platném od 1. 1. 2027
 (EET 2.0, rozhraní Finanční správy v4.1). Po zaplacení objednávky v pokladně
 modul sestaví datovou zprávu ``<Trzba>``, podepíše ji pokladním certifikátem

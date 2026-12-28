@@ -54,7 +54,7 @@ def sample_values(**overrides):
         "overeni": False,
         "eic_popl": "CZ8551015704",
         "id_jednotky": 21,
-        "id_pokl": "OBCHUDEK-1",
+        "id_pokl": "POKLADNA-1",
         "porad_cis": "261-1-000005",
         "dat_trzby": "2027-01-09T04:25:10+01:00",
         "celk_trzba": "250.00",
@@ -93,12 +93,12 @@ class TestEetSoap(TransactionCase):
         self.assertIsNone(eet_soap.parse_datetime(None))
 
     def test_sanitize_identifier(self):
-        self.assertEqual(eet_soap.sanitize_identifier("Obchůdek", 20), "Obchudek")
-        self.assertEqual(eet_soap.sanitize_identifier("Zmrzlina – okénko #1", 20), "Zmrzlina okenko #1")
+        self.assertEqual(eet_soap.sanitize_identifier("Květiny", 20), "Kvetiny")
+        self.assertEqual(eet_soap.sanitize_identifier("Prodejna – okénko #1", 20), "Prodejna okenko #1")
         self.assertEqual(eet_soap.sanitize_identifier("Order 00012-001-0003", 25), "Order 00012-001-0003")
         self.assertEqual(eet_soap.sanitize_identifier("x" * 30, 20), "x" * 20)
         self.assertEqual(eet_soap.sanitize_identifier(None, 20), "")
-        self.assertTrue(eet_soap.RE_ID_POKL.match(eet_soap.sanitize_identifier("Trhy – Kaplice 2027", 20)))
+        self.assertTrue(eet_soap.RE_ID_POKL.match(eet_soap.sanitize_identifier("Stánek – trhy 2027", 20)))
 
     def test_build_trzba_valid_against_xsd(self):
         trzba = eet_soap.build_trzba(sample_values())
