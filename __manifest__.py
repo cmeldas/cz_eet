@@ -34,7 +34,7 @@ kód (POK). POK, EIČ a označení pokladny se tisknou na účtenku a doklad o p
   ``point_of_sale.pos_order_receipt`` (v Odoo 20 ji vykresluje pokladna i backend).
 * Součástí je testovací certifikát Finanční správy pro playground (EIČ CZ8551015704).
 """,
-    "version": "20.0.1.3.1",
+    "version": "20.0.1.3.2",
     "category": "Sales/Point of Sale",
     "author": "Matouš Čmelík",
     "website": "https://github.com/cmeldas/cz_eet",

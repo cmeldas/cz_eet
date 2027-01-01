@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
+import codecs
 import ipaddress
+import threading
+from contextlib import contextmanager
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -71,6 +75,41 @@ def sample_values(**overrides):
 def load_playground_key():
     key, certificate, _chain = pkcs12.load_key_and_certificates(PLAYGROUND_P12.read_bytes(), PLAYGROUND_PASSWORD)
     return key, certificate
+
+
+class RecordingHandler(BaseHTTPRequestHandler):
+    """Zapíše požadavek tak, jak opravdu přišel po síti, a vrátí odpověď nastavenou na serveru."""
+
+    def _answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.server.received.append((self.command, self.headers, body))
+        status, location = self.server.answer
+        self.send_response(status)
+        if location:
+            self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_POST = do_GET = _answer
+
+    def log_message(self, *args):
+        pass
+
+
+@contextmanager
+def recording_server(status=200, location=None):
+    """Místní HTTP server místo služby FS; testy Odoo požadavky na 127.0.0.1 povolují."""
+    server = HTTPServer(("127.0.0.1", 0), RecordingHandler)
+    server.received = []
+    server.answer = (status, location)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        yield server, f"http://127.0.0.1:{server.server_port}/eet"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 @tagged("post_install", "-at_install")
@@ -300,3 +339,46 @@ class TestEetSoap(TransactionCase):
         self.assertIs(kwargs["verify"], True)
         self.assertNotIn("cert", kwargs)
         self.assertEqual(kwargs["timeout"], 2.0)
+
+    def test_request_on_the_wire(self):
+        """Rozhraní v1.2b, kap. 2.3.2, 2.3.3 a 3.1: POST, hlavičky Content-Type a SOAPAction, tělo v UTF-8 bez BOM."""
+        key, certificate = load_playground_key()
+        envelope = eet_soap.build_signed_envelope(
+            eet_soap.build_trzba(sample_values()),
+            certificate.public_bytes(Encoding.DER),
+            lambda data: key.sign(data, padding.PKCS1v15(), hashes.SHA256()),
+        )
+        with recording_server() as (server, url):
+            eet_soap.post_envelope(url, envelope)
+
+        self.assertEqual(len(server.received), 1)
+        method, headers, body = server.received[0]
+        self.assertEqual(method, "POST")
+        self.assertEqual(headers.get_all("Content-Type"), ["text/xml; charset=utf-8"])
+        self.assertEqual(headers.get_all("SOAPAction"), ["http://fs.gov.cz/eet/OdeslaniTrzby"], "soapAction z WSDL 4.1")
+        self.assertEqual(body, envelope, "podepsané tělo se cestou nesmí změnit")
+        self.assertFalse(body.startswith(codecs.BOM_UTF8), "tělo nesmí začínat BOM")
+        self.assertRegex(body.decode("utf-8").splitlines()[0], r"^<\?xml version=['\"]1\.0['\"] encoding=['\"]UTF-8['\"]\?>")
+
+    def test_redirect_is_not_followed_with_get(self):
+        """Služba přijímá jen POST (v1.2b, kap. 2.3.2); requests by po 302 poslaly GET na novou adresu."""
+        with recording_server(status=302, location="/jinam") as (server, url):
+            response = eet_soap.post_envelope(url, b"<x/>")
+        self.assertEqual([method for method, _headers, _body in server.received], ["POST"])
+        self.assertEqual(response.status_code, 302)
+
+    def test_identifier_errors(self):
+        """Masky id_pokl (1–20) a porad_cis (1–25) z rozhraní v1.2b, kap. 3.3.3.9 a 3.3.3.10."""
+        allowed = "aZ09.,:;/#-_ "
+        self.assertEqual(eet_soap.identifier_errors(allowed, allowed), [])
+        self.assertEqual(eet_soap.identifier_errors("x" * 20, "x" * 25), [])
+
+        for value in ("Pokladna č. 1", "", None, False, "x" * 21, "KASA+1", "KASA-1\n"):
+            errors = eet_soap.identifier_errors(value, "261-1-000005")
+            self.assertEqual(len(errors), 1, repr(value))
+            self.assertIn("id_pokl", errors[0])
+        for value in ("Účtenka/2027/1", "", None, False, "x" * 26, "261-1*5", "261-1-000005\n"):
+            errors = eet_soap.identifier_errors("KASA-1", value)
+            self.assertEqual(len(errors), 1, repr(value))
+            self.assertIn("porad_cis", errors[0])
+        self.assertEqual(len(eet_soap.identifier_errors("Pokladna č. 1", "Účtenka")), 2)

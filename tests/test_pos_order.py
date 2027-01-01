@@ -514,6 +514,24 @@ class TestEetPosOrder(TestPoSCommon):
         self.assertEqual(trzba.state, "sent")
         self.assertIn(b'prvni_zaslani="true"', server.requests[0][1])
 
+    def test_invalid_identifiers_are_not_sent(self):
+        """Diakritika v porad_cis nebo id_pokl je chyba ještě před odesláním, server se nevolá."""
+        server = FakeServer()
+        with patch(POST_TARGET, server):
+            trzba = self._create_paid_order().eet_trzba_ids
+            porad_cis = trzba.porad_cis
+            for values, field in (
+                ({"porad_cis": "Účtenka/2027/1"}, "porad_cis"),
+                ({"porad_cis": porad_cis, "id_pokl": "Pokladna č. 1"}, "id_pokl"),
+            ):
+                trzba.write({**values, "state": "to_send"})
+                trzba._send()
+                self.assertEqual(trzba.state, "error")
+                self.assertEqual(trzba.attempts, 0, "nic neodešlo, první skutečné odeslání má prvni_zaslani=true")
+                self.assertIn(f"{field} „{values[field]}“", trzba.error_text)
+                self.assertIn("bez diakritiky", trzba.error_text)
+        self.assertEqual(server.requests, [])
+
     def test_temporary_error_is_retried_as_repeat(self):
         server = FakeServer(RESPONSE_TEMPORARY, RESPONSE_POK)
         with patch(POST_TARGET, server):

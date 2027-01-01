@@ -200,6 +200,9 @@ class EetTrzba(models.Model):
                 "Neutralizovaná kopie databáze neposílá ostré tržby do produkce. "
                 "Pro zkoušky použij playground nebo ověřovací mód."
             ))
+        errors = eet_soap.identifier_errors(self.id_pokl, self.porad_cis)
+        if errors:
+            raise UserError(_("Neplatné označení: %s", "; ".join(errors)))
         trzba = eet_soap.build_trzba(self._prepare_message_values(uuid_zpravy, first_attempt, sent_at))
         errors = eet_soap.xsd_errors(trzba)
         if errors:

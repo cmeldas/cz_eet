@@ -10,8 +10,10 @@ k objednávce nebo platbě a tiskne na účtenku a doklad o platbě.
 > verzi a novinky ani opravy se do ní nepřenášejí.
 
 Podklady: zákon č. 180/2026 Sb. o evidenci tržeb, [eet.gov.cz/pro-vyvojare](https://eet.gov.cz/cs/pro-vyvojare) –
-Popis rozhraní v1.2 (25. 8. 2026; anglická v1.2a z 2. 10. jen opravuje délku `porad_cis` na 1–25),
-`EETXMLSchema.xsd` 4.1, vzorové zprávy `CZ*.eet.v4.req.xml`, metodika **Popis položek datové zprávy
+[Popis rozhraní v1.2b](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EET_popis_rozhrani_v1.2b.pdf) (16. 12. 2026),
+[`EETServiceSOAP.wsdl`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EETServiceSOAP.wsdl) a
+[`EETXMLSchema.xsd`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EETXMLSchema.xsd) 4.1,
+vzorové zprávy `CZ*.eet.v4.req.xml`, metodika **Popis položek datové zprávy
 s příklady** v1.0 (5. 10. 2026), přístupové a provozní informace k playgroundu a produkci v1.2
 (11. 11. 2026), certifikáty CA EET.
 
@@ -255,6 +257,11 @@ může se změnit) se ověřuje proti **systémovému úložišti certifikátů*
 image `certifi` ukazuje na `/etc/ssl/certs/ca-certificates.crt`. TLS 1.2 a vyšší, bez klientského
 certifikátu.
 
+Požadavek podle rozhraní v1.2b (kap. 2.3.2, 2.3.3 a 3.1; test `test_request_on_the_wire`): výhradně
+**POST**, hlavičky `Content-Type: text/xml; charset=utf-8` a `SOAPAction` z WSDL, tělo v UTF-8 bez BOM
+s deklarací kódování na prvním řádku. Přesměrování se nenásleduje, protože by z POST udělalo GET
+a ten služba odmítá (405).
+
 ## Příklad nastavení
 
 Podnik s prodejnou, stánkem na trzích a fakturami, které se občas platí hotově:
@@ -419,6 +426,24 @@ Jen texty: obecné příklady v nápovědě polí, v nastavení, v testech a v d
 ani zprávy pro správce daně se nemění.
 
 Nasazení: `-u cz_eet`.
+
+## 20.0.1.3.2 (1. 1. 2027)
+
+Kontrola proti rozhraní **v1.2b** (16. 12. 2026: kódování zpráv a povolené HTTP metody). WSDL, XSD,
+podpis i obsah zpráv zůstávají, hlavičky a kódování modul posílal správně už dřív.
+
+- **Přesměrování se nenásleduje** (`allow_redirects=False`): knihovna `requests` by po odpovědi 301,
+  302 nebo 303 poslala na novou adresu GET, služba přijímá jen POST.
+- **Kontrola `id_pokl` a `porad_cis` před odesláním** (`eet_soap.identifier_errors`): hodnota mimo
+  masku, třeba s diakritikou, skončí ve stavu _Chyba_ se srozumitelnou hláškou a server se nevolá.
+  Dřív ji zachytilo až XSD. Číslo účtenky a číslo platby se dál předem převádějí na povolené znaky
+  (`sanitize_identifier`), takže kvůli nim tržba nezůstane nezaevidovaná.
+- Testy požadavku tak, jak odejde po síti (metoda, hlavičky, UTF-8 bez BOM), na místním HTTP serveru.
+
+Ověřeno 1. 1. 2027: 79/79 testů, playground přijal tržbu (POK `…-ff`, bez varování), produkce ani
+playground na adrese služby nepřesměrovávají.
+
+Nasazení: `-u cz_eet` a restart Odoo. Bez nových polí a bez migrace.
 
 ## TODO
 

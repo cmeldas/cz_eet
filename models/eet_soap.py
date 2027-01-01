@@ -127,6 +127,22 @@ def sanitize_identifier(value: str | None, max_length: int) -> str:
     return text[:max_length].strip()
 
 
+def identifier_errors(id_pokl: str | None, porad_cis: str | None) -> list[str]:
+    """Kontrola ``id_pokl`` a ``porad_cis`` proti maskám z rozhraní v1.2b; prázdný seznam = v pořádku.
+
+    Hlídá totéž co XSD, ale srozumitelnou hláškou. ``fullmatch``, protože ``$`` v Pythonu pustí
+    i znak nového řádku na konci.
+    """
+    return [
+        f"{name} „{value or ''}“ smí mít 1–{max_length} znaků a–z, A–Z, 0–9 . , : ; / # - _ mezera, bez diakritiky"
+        for name, value, mask, max_length in (
+            ("id_pokl", id_pokl, RE_ID_POKL, 20),
+            ("porad_cis", porad_cis, RE_PORAD_CIS, 25),
+        )
+        if not mask.fullmatch(value or "")
+    ]
+
+
 def new_uuid() -> str:
     return str(uuid.uuid4())
 
@@ -432,6 +448,8 @@ def post_envelope(url: str, payload: bytes, timeout: float = DEFAULT_TIMEOUT) ->
       certifikátů. V Odoo image ukazuje ``certifi`` na ``/etc/ssl/certs/ca-certificates.crt``.
       Certifikát ani klíč serveru se nepinuje. ``REQUESTS_CA_BUNDLE`` platí dál (lokální
       vývoj za antivirem, který podvrhuje certifikáty).
+    - Výhradně POST (rozhraní v1.2b, kap. 2.3.2: jiné metody server odmítne kódem 405). Přesměrování
+      se proto nenásleduje, ``requests`` by po 301, 302 nebo 303 poslaly na novou adresu GET.
     """
     return requests.post(
         url,
@@ -439,6 +457,7 @@ def post_envelope(url: str, payload: bytes, timeout: float = DEFAULT_TIMEOUT) ->
         headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": SOAP_ACTION},
         timeout=timeout,
         verify=True,
+        allow_redirects=False,
     )
 
 
